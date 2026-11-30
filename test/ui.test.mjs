@@ -214,6 +214,18 @@ test('neutral resale shows profitable opportunities, sorts by profit or margin a
     await elements['profit-close'].trigger();
     assert.equal(elements['profit-dialog'].open, false);
 
+    await iron.children[6].children[1].trigger();
+    const dialog = elements['profit-dialog'];
+    dialog.getBoundingClientRect = () => ({ left: 100, right: 500, top: 100, bottom: 400 });
+    const padding = { target: dialog, clientX: 105, clientY: 105 };
+    const backdrop = { target: dialog, clientX: 80, clientY: 100 };
+    await dialog.trigger('pointerdown', padding);
+    await dialog.trigger('click', padding);
+    assert.equal(dialog.open, true);
+    await dialog.trigger('pointerdown', backdrop);
+    await dialog.trigger('click', backdrop);
+    assert.equal(dialog.open, false);
+
     await chooseCategories('resale', ['Herbs']);
     assert.equal(elements['resale-rows'].children.length, 1);
     assert.match(elements['resale-rows'].textContent, /Peacebloom/);

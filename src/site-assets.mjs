@@ -4,6 +4,7 @@ const files = [
   'public/format.mjs',
   'public/collection.mjs',
   'public/category-filter.mjs',
+  'public/dialog.mjs',
   'public/styles.css',
   'public/market-table.css',
   'public/market-history.css',

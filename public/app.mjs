@@ -3,6 +3,7 @@ import { MARKET_ORIGIN, US_PVP, comparison, listingCount, sortRows } from '../sh
 import { ALL_ITEMS_SCOPE, matchesItemQuery, pageRows } from '../shared/items.mjs';
 import { CategoryFilter } from './category-filter.mjs';
 import { collectionFreshness, collectionCooldown } from './collection.mjs';
+import { closeOnBackdropClick } from './dialog.mjs';
 import { historyDialog } from './market-history.mjs';
 import { neutralResale, sortResaleRows } from '../shared/resale.mjs';
 import { TRADE_DEFAULTS, allianceTrade, dailyEstimate, tradeMatches, sortTradeRows } from '../shared/trade.mjs';
@@ -618,6 +619,7 @@ for (const view of ['market', 'resale', 'browser']) for (const [direction, step]
   $(`${view}-${direction}`).addEventListener('click', () => { pages[view] += step; renderView(view); });
 }
 $('profit-close').addEventListener('click', () => $('profit-dialog').close());
+closeOnBackdropClick($('profit-dialog'));
 for (const button of document.querySelectorAll('.resale-sort')) button.addEventListener('click', () => {
   resaleSort = { key: button.dataset.resaleSort, direction: resaleSort.key === button.dataset.resaleSort ? -resaleSort.direction : ['name', 'category'].includes(button.dataset.resaleSort) ? 1 : -1 };
   pages.resale = 1; renderResale();
