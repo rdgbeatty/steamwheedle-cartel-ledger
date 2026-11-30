@@ -33,7 +33,7 @@ export function allianceTrade(row, { basis = 'minBuyout', volumeMode = 'auto', l
   if (![neutralCeiling, unitProfit, profitVolume].every((v) => Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER)) return { status: 'unavailable', reason: 'Opportunity exceeds safe numeric precision.' };
   return { status: 'ok', allianceAsk: a, hordeAsk: h, neutralAsk: validPrice(n) ? n : null,
     allianceVolume: aVolume, hordeVolume: hVolume, aDaily, hDaily, volume, volumeKind: daily ? 'daily' : 'stock',
-    hordeFee, neutralCeiling, neutralFee, unitProfit, profitVolume,
+    hordeFee, neutralCeiling, neutralFee, unitProfit, profitVolume, margin: unitProfit / neutralCeiling,
     // These describe a different, observable neutral-price scenario, not the ceiling.
     ownProfitAtNeutralAsk: validPrice(n) ? n * (1 - NEUTRAL_FEE) - a : null,
     traderProfitAtNeutralAsk: validPrice(n) ? neutralCeiling - n : null };
@@ -52,8 +52,6 @@ export function sortTradeRows(rows, { key = 'profitVolume', direction = -1 } = {
     if (['name', 'category'].includes(key)) return row[key];
     if (['alliance', 'horde', 'neutral'].includes(key)) return row.quotes?.[key]?.[basis] ?? null;
     if (key.endsWith('Units')) return row.quotes?.[key.slice(0, -5)]?.buyoutUnits ?? null;
-    if (key === 'imbalance') return row.trade.hordeAsk - row.trade.allianceAsk;
-    if (key === 'neutralImbalance') return row.trade.neutralAsk === null ? null : Math.abs(row.trade.neutralAsk - row.trade.allianceAsk);
     return row.trade[key] ?? null;
   };
   return [...rows].sort((a, b) => {

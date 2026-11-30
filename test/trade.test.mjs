@@ -21,6 +21,7 @@ test('correct fees apply to different sale prices; own return and partner return
   assert.equal(result.neutralCeiling, 1_900_000);
   assert.equal(result.neutralFee, 285_000);
   assert.equal(result.unitProfit, 615_000); // 200g Horde → 190g neutral ceiling → 161.5g receipts − 100g cost.
+  assert.equal(result.margin, 615_000 / 1_900_000);
   assert.equal(result.ownProfitAtNeutralAsk, 275_000); // 150g neutral × .85 − 100g.
   assert.equal(result.traderProfitAtNeutralAsk, 400_000); // 200g Horde × .95 − 150g.
   assert.equal(result.profitVolume, 615_000 * 2000);
@@ -86,14 +87,16 @@ test('unknown prices and stocks remain unavailable; missing neutral asks do not 
   assert.equal(allianceTrade(noStock).status, 'unavailable');
   const emptyNeutral = allianceTrade(row('Unlisted neutral', 100, 200, null));
   assert.equal(emptyNeutral.status, 'ok');
+  assert.equal(emptyNeutral.margin, 61.5 / 190);
   assert.equal(emptyNeutral.ownProfitAtNeutralAsk, null);
   assert.equal(allianceTrade(row('Unsafe', 1, Number.MAX_SAFE_INTEGER)).status, 'unavailable');
 });
 
-test('sorting keeps full profit-volume precision and follows the chosen price basis', () => {
+test('sorting keeps full profit-volume and margin precision and follows the chosen price basis', () => {
   const a = row('Alpha', 100, 200, null), b = row('Zulu', 100, 200.001, 150);
   const scored = [a, b].map((item) => ({ ...item, trade: allianceTrade(item) }));
   assert.equal(sortTradeRows(scored)[0].name, 'Zulu');
+  assert.equal(sortTradeRows(scored, { key: 'margin' })[0].name, 'Zulu');
   assert.equal(sortTradeRows(scored, { key: 'neutral', direction: 1 }).at(-1).name, 'Alpha');
   assert.equal(allianceTrade(a, { basis: 'medianBuyout' }).allianceAsk, 110.00000000000001);
 });

@@ -1,5 +1,5 @@
 import { splitCopper, compactNumber } from './format.mjs';
-import { MARKET_ORIGIN, US_PVP, comparison, listingCount, sortRows } from '../shared/market.mjs';
+import { MARKET_ORIGIN, US_PVP, listingCount, sortRows } from '../shared/market.mjs';
 import { ALL_ITEMS_SCOPE, matchesItemQuery, pageRows } from '../shared/items.mjs';
 import { CategoryFilter } from './category-filter.mjs';
 import { collectionFreshness, collectionCooldown } from './collection.mjs';
@@ -15,6 +15,7 @@ const factions = ['alliance', 'horde', 'neutral'];
 const titles = { alliance: 'Alliance', horde: 'Horde', neutral: 'Neutral' };
 const count = new Intl.NumberFormat('en-US');
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
+const formatMargin = (margin) => margin < 0.001 ? '<0.1%' : percent.format(margin);
 let status, snapshot = null, sort = { key: 'profitVolume', direction: -1 }, lastJob = '', polling = false;
 let initialized = false, showDemo = false;
 let collectionForcedOpen = false, collectionUserOpen = false;
@@ -289,7 +290,7 @@ function renderMarket() {
     score.title = `${count.format(row.trade.unitProfit)} copper maximum profit/unit × ${count.format(row.trade.volume)} ${row.trade.volumeKind === 'daily' ? 'estimated units/day' : 'listed units'}. The other trader earns zero at this upper bound; neutral demand is unknown.`;
     const unit = node('td', undefined, 'numeric'); unit.append(money(row.trade.unitProfit));
     unit.append(node('span', 'upper bound', 'stock'));
-    tr.append(name, score, unit);
+    tr.append(name, score, unit, node('td', formatMargin(row.trade.margin), 'numeric'));
     for (const faction of factions) {
       const td = node('td', undefined, 'numeric');
       const quote = row.quotes[faction];
@@ -309,10 +310,7 @@ function renderMarket() {
       }
       tr.append(td, stock);
     }
-    const metrics = comparison(row, $('price-basis').value);
-    const imbalance = imbalanceCell(metrics);
-    const neutralImbalance = imbalanceCell(comparison(row, $('price-basis').value, 'neutral'));
-    tr.append(imbalance, neutralImbalance); return tr;
+    return tr;
   }));
   $('empty').hidden = rows.length > 0;
   if (snapshot) {
@@ -427,8 +425,7 @@ function renderResale() {
     details.title = `Show math: ${count.format(row.resale.profitableUnits)} profitable units across ${count.format(row.resale.profitableListings)} offers`;
     details.addEventListener('click', () => showProfit(row));
     profit.append(details);
-    const margin = row.resale.expectedMargin;
-    const marginCell = node('td', margin < 0.001 ? '<0.1%' : percent.format(margin), 'numeric');
+    const marginCell = node('td', formatMargin(row.resale.expectedMargin), 'numeric');
     tr.append(name, categoryCell, alliance, stockCell(row.quotes.alliance), neutral, stockCell(row.quotes.neutral), profit, marginCell);
     return tr;
   }));
@@ -493,17 +490,6 @@ function showProfit(row) {
   $('profit-totals').replaceChildren(mathRow(plan, true));
   $('profit-detail').textContent = `Only profitable buyout levels are included; break-even, loss-making and bid-only listings are excluded. Equal-price offers are grouped, using their exact whole-listing purchase costs. Stock columns include all buyout listings. Fees are modeled as exactly 5%; deposits, relisting and price changes are excluded. Snapshot collected ${new Date(snapshot.generatedAt).toLocaleString()}.`;
   if (!$('profit-dialog').open) $('profit-dialog').showModal();
-}
-
-function imbalanceCell(metrics) {
-  const cell = node('td', undefined, 'numeric imbalance-cell');
-  cell.append(money(metrics.imbalance));
-  if (metrics.higher) {
-    const direction = node('span', undefined, 'direction');
-    direction.append(node('span', `${titles[metrics.higher]} ↑`, `faction-${metrics.higher}`), document.createTextNode(' · '), node('span', `${titles[metrics.cheaper]} ↓`, `faction-${metrics.cheaper}`));
-    cell.append(direction);
-  } else if (metrics.imbalance === 0) cell.append(node('span', 'Equal prices', 'stock'));
-  return cell;
 }
 
 async function loadSnapshot() {

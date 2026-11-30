@@ -67,19 +67,18 @@
         </div>
         <p id="trade-filter-error" class="notice error" hidden></p>
         <div class="table-scroll">
-          <table class="comparison-table trade-table">
+          <table class="trade-table">
             <thead><tr>
               <th><button class="sort" data-sort="name">Item <span>↕</span></button></th>
               <th class="numeric" aria-sort="descending"><button class="sort" data-sort="profitVolume" title="Fee-adjusted maximum profit per unit × smaller faction volume. An opportunity ceiling, not guaranteed profit or neutral sales/day.">Profit × volume ⓘ <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="unitProfit" title="Horde ask × 0.95 × 0.85 − Alliance cost. The other trader earns zero at this ceiling.">After fees / unit <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="margin" title="Maximum profit after both fees divided by the gross neutral sale price at the trade ceiling">Margin <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="alliance" id="alliance-heading">Alliance <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="allianceVolume" title="Sort by the volume used for filtering and scoring: estimated sales/day or listed-stock fallback">Stock / sales <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="horde" id="horde-heading">Horde <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="hordeVolume" title="Sort by the volume used for filtering and scoring: estimated sales/day or listed-stock fallback">Stock / sales <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="neutral" id="neutral-heading">Neutral <span>↕</span></button></th>
               <th class="numeric"><button class="sort" data-sort="neutralUnits" title="Sort by neutral-house units currently offered with a buyout">Stock / offers <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="imbalance" title="Difference between Horde and Alliance unit prices">Horde–Alliance <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="neutralImbalance" title="Absolute difference between neutral and Alliance unit prices">Neutral–Alliance <span>↕</span></button></th>
             </tr></thead>
             <tbody id="rows"></tbody>
           </table>
@@ -152,6 +151,7 @@
           <summary>Metrics &amp; data notes <span id="warning-count" class="fine"></span></summary>
           <ul id="warnings" class="warnings" hidden></ul>
           <div id="market-metrics" class="table-note" hidden><p><strong>Profit × volume</strong> = (Horde ask × 0.95 × 0.85 − Alliance cost) × the smaller faction volume. This is a maximum opportunity score: the neutral price is set to the Horde buyer's break-even price, leaving them zero profit. Click ⓘ for both fees and both traders' profits at the actual neutral minimum. Your desired minimum profit is a filter on this net spread; it is never added to profit. Full Alliance stock is not all available at its minimum ask. Neutral liquidity, deposits, relisting and price changes are excluded; this score is not a buy quantity or expected realized profit.</p>
+          <p><strong>Margin</strong> is the maximum profit per unit after both fees divided by the gross neutral sale price at the trade ceiling.</p>
           <p><strong>Filter low volume</strong> starts enabled, requiring 1,000 units on both faction markets. Change the threshold and both/either matching in Trade filters. Unchecking it removes the volume minimum while retaining the profit filters and score multiplier. The score uses the smaller faction volume. Listed stock measures supply. <span data-local-only>Where both daily estimates exist, the default uses estimated units/day. Daily-only mode excludes missing coverage and measured zero stays zero. </span>Each score shows its basis.</p>
           <p id="liquidity-status" class="fine" data-local-only></p><div class="actions" data-local-only><button id="load-liquidity" type="button">Refresh sales estimates</button></div>
           <p data-local-only><a href="https://ahledger.com/developers" target="_blank" rel="noopener noreferrer">Sales estimates from AHledger ↗</a> · <a href="https://ahledger.com/glossary" target="_blank" rel="noopener noreferrer">Scan-based methodology ↗</a>. Estimates may confuse cancellations with sales and may be unavailable. Only Forever US PvP Alliance/Horde are used.</p></div>

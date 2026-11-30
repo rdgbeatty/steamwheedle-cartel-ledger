@@ -2,7 +2,7 @@
 
 ## Owner decision
 
-Prioritize market tables over setup and detail panels. Put **Collect now** next to **Last collection**, group per-house timing there, and keep that panel open when the last collection is over four hours old. Provide a separate data browser without trade analysis and category checkboxes for multi-select. Show the Alliance–Horde and Alliance–neutral imbalances as absolute gaps with direction, and display opportunity scores with up to three significant digits.
+Prioritize market tables over setup and detail panels. Put **Collect now** next to **Last collection**, group per-house timing there, and keep that panel open when the last collection is over four hours old. Provide a separate data browser without trade analysis and category checkboxes for multi-select. Display opportunity scores with up to three significant digits. On 2026-11-30 the owner asked to replace the price-gap columns on **Alliance → Neutral** with margin and group each market's stock and price as on **Neutral → Alliance**.
 
 ## AI decision
 
