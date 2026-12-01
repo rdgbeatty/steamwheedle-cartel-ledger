@@ -1,0 +1,5 @@
+# ADR 11 — Filter cross-house spreads by profitable observations
+
+**Owner decision.** Add an optional spread-persistence filter to the cross-house trade views. Let the user screen out single-observation spikes and look for stretches of hourly profitability. [Trade models](04-alliance-neutral-strategy.md)
+
+**AI decision.** Count consecutive paired UTC source hours with a positive fee-adjusted minimum-ask spread, separately for Neutral → Alliance and the Alliance → Horde ceiling used by Alliance → Neutral. Keep the current screen as the default and require matching evidence when the filter is selected. The collector carries streaks forward from a bounded prefix of the preceding complete snapshot and recalculates corrections within the same source hour. Gaps and a missing prefix restart the count. Local mode requests the same prefix on demand and checks both source times and per-row minimum asks. The prefix adds one Workers KV read per changed hosted publication and no Blizzard calls. [Observation and recovery details](../cloudflare/live/README.md#spread-persistence)

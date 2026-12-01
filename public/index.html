@@ -49,6 +49,7 @@
           <label class="search">Find an item<input id="search" type="search" placeholder="Search by name or item ID…"></label>
           <details class="category-picker"><summary id="category-summary">Categories · All</summary><fieldset><legend>Include categories</legend><div id="category"></div></fieldset></details>
           <label>Price basis<select id="price-basis"><option value="minBuyout">Minimum buyout</option><option value="medianBuyout">Weighted median buyout</option></select></label>
+          <label>Profitable observations<select id="market-spread-hours" aria-describedby="market-spread-status"><option value="0">Any</option><option value="2">2 or more</option><option value="3">3 or more</option><option value="6">6 or more</option><option value="12">12 or more</option><option value="24">24 or more</option><option value="48">48 or more</option></select></label>
           <label class="checkbox volume-toggle"><input id="filter-low-volume" type="checkbox" checked aria-describedby="market-volume-hint"> Filter low volume <span id="market-volume-hint" class="fine">≥1,000 units</span></label>
           <details id="trade-filters" class="trade-filters">
             <summary>Trade filters <span id="trade-filter-summary" class="fine"></span></summary>
@@ -65,6 +66,7 @@
           </details>
           <span id="row-count" class="fine"></span>
         </div>
+        <p id="market-spread-status" class="fine" aria-live="polite" hidden></p>
         <p id="trade-filter-error" class="notice error" hidden></p>
         <div class="table-scroll">
           <table class="trade-table">
@@ -94,9 +96,11 @@
         <details class="category-picker"><summary id="resale-category-summary">Categories · All</summary><fieldset><legend>Include categories</legend><div id="resale-category"></div></fieldset></details>
         <label class="checkbox volume-toggle"><input id="resale-filter-low-volume" type="checkbox" aria-describedby="resale-volume-hint"> Filter low volume</label>
         <label id="resale-volume-control" hidden>Minimum Alliance stock<input id="resale-min-volume" type="number" min="0" step="1" value="1000" aria-describedby="resale-volume-hint"></label>
+        <label>Profitable observations<select id="resale-spread-hours" aria-describedby="resale-spread-status"><option value="0">Any</option><option value="2">2 or more</option><option value="3">3 or more</option><option value="6">6 or more</option><option value="12">12 or more</option><option value="24">24 or more</option><option value="48">48 or more</option></select></label>
         <span class="fine resale-basis">Buy neutral · Sell at Alliance minimum · 5% sale fee</span>
         <span id="resale-count" class="fine"></span>
       </div>
+      <p id="resale-spread-status" class="fine" aria-live="polite" hidden></p>
       <p id="resale-volume-hint" class="fine" hidden>Uses Alliance buyout stock as a volume proxy, not completed sales. Neutral stock is not a minimum.</p>
       <p id="resale-filter-error" class="notice error" hidden></p>
       <p id="resale-depth-notice" class="notice" hidden></p>

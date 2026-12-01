@@ -14,6 +14,12 @@ A separate Workers KV namespace holds one random AES-GCM key per source hour. Th
 
 The collector builds the current snapshot from the same reduced books and the Forever item catalog. It reads the exact committed version of each house and streams one bucket at a time through gzip. It preserves the previous complete snapshot if any house fails and skips publication when both the catalog and all source versions match. The `LATEST` KV binding holds one gzipped snapshot. Its expiry follows the oldest source, including catalog metadata. The Worker serves it at `/api/snapshot` with an ETag and CORS for the Pages origin.
 
+## Spread persistence
+
+The optional snapshot prefix counts paired, consecutive hourly source observations for each trade direction. Counts apply to the cheapest offers under the route’s fee model. A count of two means two qualifying hourly observations. Gaps restart the count, and replacing the data within a source hour leaves at most one observation for that hour. Counts cap at seven days. The current pair must match both house source times and both item asks. The trade table uses a four-hour source freshness window. [Spread persistence decision](../../docs/11-spread-persistence.md)
+
+An additional read of the latest publication retrieves at most 512 KiB of decoded prefix, with the same expiry as the snapshot. Persisting it uses the existing snapshot write. A fresh installation, a recovery-tool snapshot, an unavailable prior KV read, or an oversized prefix can restart the count. Normal market prices remain available during warmup. An opted-in filter requires proof for the chosen observation count.
+
 ## Operating the collector
 
 - With Node 24, install dependencies using `npm ci --prefix cloudflare` and deploy from the repository root with `./cloudflare/node_modules/.bin/wrangler deploy --config cloudflare/live/wrangler.jsonc --experimental-auto-create`. Preserve the `BookDay` and `LiveControl` namespaces and the existing expiry-key KV binding during deploys. Use the deployed live Worker URL for the collector.

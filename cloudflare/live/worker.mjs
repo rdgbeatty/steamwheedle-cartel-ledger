@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { HISTORY_BATCH_HOURS } from '../../shared/market.mjs';
-import { MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
+import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
 
 export { MarketCollector };
@@ -9,7 +9,6 @@ export { MarketCollector };
 const HOUR = 3_600_000,
   DAY = 24 * HOUR;
 const HOUSES = [110, 113, 116];
-const SNAPSHOT_KEY = 'latest';
 const PAGES_ORIGIN = 'https://rdgbeatty.github.io';
 const json = (body, status = 200) =>
   Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -281,7 +280,7 @@ export class LiveControl extends DurableObject {
     return this.ctx.blockConcurrencyWhile(async () => {
       const previous = await this.ctx.storage.get('latestSnapshotStartedAt');
       if (previous >= startedAt) return { reused: true };
-      await this.env.LATEST.put(SNAPSHOT_KEY, body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength), {
+      await this.env.LATEST.put(LATEST_SNAPSHOT_KEY, body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength), {
         expiration: expires,
         metadata: { expires, etag: '"' + digest + '"' }
       });
@@ -292,7 +291,7 @@ export class LiveControl extends DurableObject {
 }
 
 async function serveSnapshot(request, env) {
-  const { value, metadata } = await env.LATEST.getWithMetadata(SNAPSHOT_KEY, { type: 'stream' });
+  const { value, metadata } = await env.LATEST.getWithMetadata(LATEST_SNAPSHOT_KEY, { type: 'stream' });
   const remaining = (metadata?.expires ?? 0) - Math.ceil(Date.now() / 1000);
   const headers = new Headers({
     'access-control-allow-origin': PAGES_ORIGIN,

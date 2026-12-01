@@ -4,6 +4,13 @@ export const HORDE_FEE = 0.05;
 const validPrice = (value) => Number.isFinite(value) && value > 0;
 const validStock = (value) => Number.isSafeInteger(value) && value >= 0;
 
+export function allianceSpread(allianceAsk, hordeAsk) {
+  const hordeFee = hordeAsk * HORDE_FEE;
+  const neutralCeiling = hordeAsk - hordeFee;
+  const neutralFee = neutralCeiling * NEUTRAL_FEE;
+  return { hordeFee, neutralCeiling, neutralFee, unitProfit: neutralCeiling - neutralFee - allianceAsk };
+}
+
 export function dailyEstimate(row, faction, liquidity, now = Date.now()) {
   // Providers report base items; never spread one estimate across distinct variants.
   if (row.variant || liquidity?.game !== 'forever' || liquidity.region !== 'us' || liquidity.ruleset !== 'pvp' || liquidity.kind !== 'estimated-sales-per-day') return null;
@@ -25,10 +32,7 @@ export function allianceTrade(row, { basis = 'minBuyout', volumeMode = 'auto', l
   const aVolume = daily ? aDaily : alliance?.buyoutUnits, hVolume = daily ? hDaily : horde?.buyoutUnits;
   if (daily ? ![aVolume, hVolume].every((v) => Number.isFinite(v) && v >= 0) : ![aVolume, hVolume].every(validStock)) return { status: 'unavailable', reason: 'Both listed-stock counts are required for the proxy.' };
   const volume = Math.min(aVolume, hVolume);
-  const hordeFee = h * HORDE_FEE;
-  const neutralCeiling = h - hordeFee;
-  const neutralFee = neutralCeiling * NEUTRAL_FEE;
-  const unitProfit = neutralCeiling - neutralFee - a;
+  const { hordeFee, neutralCeiling, neutralFee, unitProfit } = allianceSpread(a, h);
   const profitVolume = unitProfit * volume;
   if (![neutralCeiling, unitProfit, profitVolume].every((v) => Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER)) return { status: 'unavailable', reason: 'Opportunity exceeds safe numeric precision.' };
   return { status: 'ok', allianceAsk: a, hordeAsk: h, neutralAsk: validPrice(n) ? n : null,

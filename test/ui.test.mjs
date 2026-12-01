@@ -29,7 +29,7 @@ class Element {
 }
 
 let uiRun = 0;
-async function withUI({ configured = false, initialSnapshot = null, initialLiquidity = null, initialNeutralReport = null, collection = null, hostedOrigin, historyFixture } = {}, run) {
+async function withUI({ configured = false, initialSnapshot = null, initialLiquidity = null, initialNeutralReport = null, collection = null, hostedOrigin, historyFixture, spreadFixture } = {}, run) {
   const original = Object.fromEntries(['document', 'fetch', 'location', 'setInterval', 'setTimeout', 'clearTimeout'].map((key) => [key, globalThis[key]]));
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
@@ -61,6 +61,7 @@ async function withUI({ configured = false, initialSnapshot = null, initialLiqui
   globalThis.fetch = async (path, options) => {
     calls.push({ path, options });
     if (historyFixture && new URL(path, location.origin).pathname === '/api/history') return historyFixture(path, options);
+    if (spreadFixture && path === '/api/spread') return spreadFixture();
     const body = path === '/api/status' ? { csrf: 'local-test', job: { state: 'idle', message: 'Ready' }, configured, collection, clientId: '', settings: { selected: {}, discovery: configured ? {} : null } }
       : path === '/api/demo' ? { snapshot: demoSnapshot() } : path === '/api/snapshot' || (hostedOrigin && path === hostedOrigin + '/api/snapshot') ? { snapshot: liveSnapshot } : path === '/api/liquidity' ? { liquidity: initialLiquidity } : path === '/api/neutral-books' ? { report: initialNeutralReport } : { ok: true };
     return { ok: true, json: async () => body };
@@ -95,6 +96,66 @@ test('hosted UI uses the snapshot and listed stock without local collection or s
     await elements['collect'].trigger();
     assert.deepEqual(calls.map(({ path }) => path), Array(2).fill(hostedOrigin + '/api/snapshot'));
     assert.ok(calls.every(({ options }) => !options.method));
+  });
+});
+
+function spreadSnapshot() {
+  const snapshot = { ...demoSnapshot(), mode: 'live', publicVersion: 1 };
+  const at = Date.parse(snapshot.houses.alliance.observedAt);
+  snapshot.spreadPersistence = { version: 1, routes: {
+    market: { sources: [at, at], observations: 2, counts: { '2447:': [2, 42, 90], '2770:': [1, 125, 180] } },
+    resale: { sources: [at, at], observations: 2, counts: { '2447:': [1, 25, 42], '2770:': [2, 90, 125] } }
+  } };
+  return snapshot;
+}
+
+test('trade views filter matching consecutive hourly spreads without requests or evidence from median prices', async () => {
+  const initialSnapshot = spreadSnapshot();
+  await withUI({ hostedOrigin: 'https://test.example', initialSnapshot }, async ({ elements, calls, now, setClock, intervals }) => {
+    assert.match(elements['resale-rows'].textContent, /Peacebloom/);
+    elements['resale-spread-hours'].value = '2';
+    await elements['resale-spread-hours'].trigger('input');
+    assert.equal(elements['resale-rows'].children.length, 1);
+    assert.match(elements['resale-rows'].textContent, /Copper Ore.*2 hourly observations/);
+    await elements['market-tab'].trigger();
+    elements['market-spread-hours'].value = '2';
+    await elements['market-spread-hours'].trigger('input');
+    assert.equal(elements.rows.children.length, 1);
+    assert.match(elements.rows.textContent, /Peacebloom.*2 hourly observations/);
+    elements['market-spread-hours'].value = '24';
+    await elements['market-spread-hours'].trigger('input');
+    assert.equal(elements.rows.children.length, 0);
+    assert.match(elements['market-spread-status'].textContent, /2 consecutive paired hourly snapshots.*requires 24/);
+    elements['price-basis'].value = 'medianBuyout';
+    await elements['price-basis'].trigger('input');
+    assert.equal(elements['market-spread-hours'].disabled, true);
+    assert.equal(elements['market-spread-hours'].value, '0');
+    assert.doesNotMatch(elements.rows.textContent, /hourly observation/);
+    await elements['resale-tab'].trigger();
+    setClock(now + 5 * 3_600_000);
+    await intervals.find(({ ms }) => ms === 60_000).fn();
+    assert.equal(elements['resale-rows'].children.length, 0);
+    assert.match(elements['resale-spread-status'].textContent, /history is unavailable/);
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('localhost explicitly loads spread evidence once and rejects different minimum asks', async () => {
+  const initialSnapshot = spreadSnapshot();
+  const persistence = initialSnapshot.spreadPersistence;
+  persistence.routes.resale.counts['2770:'][1] = 89;
+  await withUI({ configured: true, initialSnapshot,
+    spreadFixture: () => ({ ok: true, json: async () => ({ persistence }) })
+  }, async ({ elements, calls }) => {
+    assert.equal(calls.some(({ path }) => path === '/api/spread'), false);
+    elements['resale-spread-hours'].value = '2';
+    await elements['resale-spread-hours'].trigger('input');
+    assert.equal(elements['resale-rows'].children.length, 0);
+    await elements['market-tab'].trigger();
+    elements['market-spread-hours'].value = '2';
+    await elements['market-spread-hours'].trigger('input');
+    assert.match(elements.rows.textContent, /Peacebloom.*2 hourly observations/);
+    assert.equal(calls.filter(({ path }) => path === '/api/spread').length, 1);
   });
 });
 

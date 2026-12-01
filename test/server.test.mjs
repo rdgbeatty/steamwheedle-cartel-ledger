@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLocalServer } from '../src/server.mjs';
+import { snapshotPrefix } from '../shared/spread-persistence.mjs';
 import { readCredentials, readRecent, writeJson, DAY } from '../src/store.mjs';
 import { fakeClient, selected, document } from './fixtures.mjs';
 import { localTransport } from './http-harness.mjs';
@@ -330,4 +331,28 @@ test('localhost proxies bounded item history to the fixed public Worker', async 
   params.set('from', String(hour - 23));
   assert.equal((await app.fetch(endpoint + params, { headers: { Origin: 'https://other.invalid' } })).status, 403);
   assert.equal(calls.length, 1);
+});
+
+test('localhost returns only the spread prefix from the hosted market snapshot', async (t) => {
+  const persistence = { version: 1, routes: {} };
+  const calls = [];
+  let canceled = false;
+  const app = await local(t, { historyFetch: async (url, options) => {
+    calls.push({ url, options });
+    if (calls.length > 1) return Response.json({ snapshot: { rows: [] } });
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(snapshotPrefix(persistence))); },
+      cancel() { canceled = true; }
+    }));
+  } });
+  const endpoint = app.origin + '/api/spread?origin=https://other.invalid';
+  const result = await app.fetch(endpoint);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { persistence });
+  assert.equal(canceled, true);
+  assert.equal(calls[0].url.href, 'https://gathering-ledger.gathering-ledger.workers.dev/api/snapshot');
+  assert.equal(calls[0].options.redirect, 'error');
+  assert.equal(calls[0].options.headers, undefined);
+
+  assert.deepEqual(await (await app.fetch(endpoint)).json(), { persistence: null });
 });

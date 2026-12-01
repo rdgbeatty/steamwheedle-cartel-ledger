@@ -14,6 +14,7 @@ import { RequestBudget, BudgetError } from './request-budget.mjs';
 import { CollectionGate } from './collection-gate.mjs';
 import { ALL_ITEMS_SCOPE } from '../shared/items.mjs';
 import { HISTORY_BATCH_HOURS, MARKET_ORIGIN, US_PVP, MAPPING_EVIDENCE, validatePvpHouses, isPvpSnapshot } from '../shared/market.mjs';
+import { readSpreadPrefix } from '../shared/spread-persistence.mjs';
 import { siteAssets } from './site-assets.mjs';
 
 export const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -156,6 +157,20 @@ export function createLocalServer({ directory = DEFAULT_STATE, clientFactory = n
           clientId: credentials.clientId, fromEnvironment: credentials.fromEnvironment, settings: current, market: US_PVP });
       }
       if (req.method === 'GET' && url.pathname === '/api/snapshot') return json(200, await readSnapshot());
+      if (req.method === 'GET' && url.pathname === '/api/spread') {
+        try {
+          const upstream = await historyFetch(new URL('/api/snapshot', MARKET_ORIGIN), {
+            redirect: 'error', signal: AbortSignal.timeout(20_000)
+          });
+          if (!upstream.ok) {
+            await upstream.body?.cancel();
+            return json(502, { error: 'The hosted spread data are unavailable.' });
+          }
+          return json(200, { persistence: await readSpreadPrefix(upstream.body) });
+        } catch {
+          return json(502, { error: 'Could not read hosted spread data.' });
+        }
+      }
       if (req.method === 'GET' && url.pathname === '/api/history') {
         const item = Number(url.searchParams.get('item'));
         const variant = url.searchParams.get('variant') ?? '';

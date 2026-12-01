@@ -7,6 +7,7 @@ import { closeOnBackdropClick } from './dialog.mjs';
 import { historyDialog } from './market-history.mjs';
 import { neutralResale, sortResaleRows } from '../shared/resale.mjs';
 import { TRADE_DEFAULTS, allianceTrade, dailyEstimate, tradeMatches, sortTradeRows } from '../shared/trade.mjs';
+import { currentSpread, MAX_SPREAD_HOURS, spreadObservations } from '../shared/spread-persistence.mjs';
 
 const $ = (id) => document.getElementById(id);
 const hostedOrigin = document.documentElement?.dataset?.marketSource;
@@ -30,6 +31,7 @@ const categoryFilters = Object.fromEntries(['market', 'resale', 'browser'].map((
 }));
 let activeView = 'resale', liquidity = null, liquidityLoading = false, liquidityMessage = '', liquidityRequest = 0, liquidityTimer;
 let neutralReport = null;
+let localSpread;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -266,8 +268,54 @@ function tradeFilters() {
 
 function currentLiquidity() { return snapshot?.mode === 'demo' ? snapshot.liquidity : liquidity; }
 
+async function loadLocalSpread() {
+  if (localSpread?.snapshot === snapshot) return;
+  const entry = { snapshot, loaded: false };
+  localSpread = entry;
+  try {
+    entry.persistence = (await request('/api/spread')).persistence;
+  } catch {
+    entry.persistence = null;
+  } finally {
+    entry.loaded = true;
+    if (snapshot === entry.snapshot) renderView(activeView);
+  }
+}
+
+function spreadFilter(view, basis) {
+  const control = $(`${view}-spread-hours`);
+  control.disabled = basis !== 'minBuyout';
+  if (control.disabled) control.value = '0';
+  const requested = Number(control.value);
+  if (requested && !hostedOrigin && snapshot?.mode === 'live') void loadLocalSpread();
+  const local = localSpread?.snapshot === snapshot ? localSpread : null;
+  const data = hostedOrigin ? snapshot?.spreadPersistence : local?.persistence;
+  const state = currentSpread(data, snapshot?.houses, view, basis);
+  const status = $(`${view}-spread-status`);
+  let text = control.disabled ? 'Select Minimum buyout to filter by profitable observations.' : '';
+  if (requested) {
+    if (local && !local.loaded) text = 'Checking hosted spread history.';
+    else if (!state) text = 'Fresh matching hourly spread history is unavailable. Choose Any to see today’s spreads.';
+    else if (state.observations < requested) text = `This market pair has ${state.observations} consecutive paired hourly snapshots so far. This filter requires ${requested}.`;
+    else text = view === 'market'
+      ? 'Consecutive hourly minimum asks must support a positive Alliance-to-Horde ceiling after both fees. A gap restarts the count.'
+      : 'Consecutive hourly minimum asks must support a positive spread after the Alliance fee. A gap restarts the count.';
+  }
+  status.hidden = !text;
+  status.textContent = text;
+  return { state, required: requested };
+}
+
+function appendSpread(cell, state, view, row) {
+  const observed = spreadObservations(state, view, row);
+  if (!observed) return;
+  const label = observed === MAX_SPREAD_HOURS ? `${observed}+` : observed;
+  cell.append(node('span', `${label} hourly observation${observed === 1 ? '' : 's'}`, 'stock'));
+}
+
 function renderMarket() {
   const query = $('search').value, filters = tradeFilters();
+  const spread = spreadFilter('market', $('price-basis').value);
   $('trade-filter-error').hidden = Boolean(filters);
   $('trade-filter-error').textContent = filters ? '' : 'Filter thresholds must be finite, nonnegative numbers.';
   $('trade-filter-summary').textContent = filters ? `· ${filters.filterLowVolume ? `≥${compactNumber(filters.minVolume)} units` : 'volume minimum off'} · ≥${compactNumber(filters.minProfitVolume / 10_000)}g` : '· check values';
@@ -277,7 +325,8 @@ function renderMarket() {
   const candidates = (snapshot?.rows ?? []).filter((row) =>
     categoryFilters.market.matches(row) && matchesItemQuery(row, query))
     .map((row) => ({ ...row, trade: allianceTrade(row, { basis: $('price-basis').value, volumeMode: filters?.volumeMode, liquidity: currentLiquidity() }) }));
-  const rows = sortTradeRows(filters ? candidates.filter((row) => tradeMatches(row.trade, filters)) : [], sort, $('price-basis').value);
+  const rows = sortTradeRows(filters ? candidates.filter((row) => tradeMatches(row.trade, filters) &&
+    (!spread.required || spreadObservations(spread.state, 'market', row) >= spread.required)) : [], sort, $('price-basis').value);
   $('rows').replaceChildren(...paginate('market', rows).map((row) => {
     const tr = node('tr');
     const name = itemCell(row);
@@ -290,6 +339,7 @@ function renderMarket() {
     score.title = `${count.format(row.trade.unitProfit)} copper maximum profit/unit × ${count.format(row.trade.volume)} ${row.trade.volumeKind === 'daily' ? 'estimated units/day' : 'listed units'}. The other trader earns zero at this upper bound; neutral demand is unknown.`;
     const unit = node('td', undefined, 'numeric'); unit.append(money(row.trade.unitProfit));
     unit.append(node('span', 'upper bound', 'stock'));
+    appendSpread(unit, spread.state, 'market', row);
     tr.append(name, score, unit, node('td', formatMargin(row.trade.margin), 'numeric'));
     for (const faction of factions) {
       const td = node('td', undefined, 'numeric');
@@ -314,7 +364,9 @@ function renderMarket() {
   }));
   $('empty').hidden = rows.length > 0;
   if (snapshot) {
-    $('empty').replaceChildren(node('h3', 'No trades match these filters.'), node('p', 'Open Trade filters to adjust the volume and profit minimums. Missing daily estimates can use the listed-stock proxy. Both faction prices and a positive spread after fees are required.'));
+    const detail = spread.required ? 'Change the profitable observations filter or adjust the volume and profit minimums.'
+      : 'Open Trade filters to adjust the volume and profit minimums. Missing daily estimates can use the listed-stock proxy. Both faction prices and a positive spread after fees are required.';
+    $('empty').replaceChildren(node('h3', 'No trades match these filters.'), node('p', detail));
   } else $('empty').replaceChildren(node('h3', hostedOrigin ? 'Waiting for a market snapshot.' : 'Your first market snapshot starts here.'),
     node('p', hostedOrigin ? 'Use Refresh to check for published data.' : 'Open Local setup to connect Blizzard, or preview the table with clearly labeled sample prices.'));
   const dailyRows = rows.filter((row) => row.trade.volumeKind === 'daily').length;
@@ -390,6 +442,7 @@ function stockCell(quote) {
 
 function renderResale() {
   const query = $('resale-search').value;
+  const spread = spreadFilter('resale', 'minBuyout');
   const filterVolume = $('resale-filter-low-volume').checked;
   const minVolume = filterVolume ? $('resale-min-volume').value.trim() === '' ? 1000 : Number($('resale-min-volume').value) : 0;
   const validVolume = Number.isSafeInteger(minVolume) && minVolume >= 0;
@@ -401,9 +454,11 @@ function renderResale() {
     categoryFilters.resale.matches(row) && matchesItemQuery(row, query))
     .map((row) => ({ ...row, resale: neutralResale(row) }));
   const profitable = candidates.filter((row) => row.resale.status === 'profitable');
-  const rows = sortResaleRows(validVolume ? profitable.filter((row) => !filterVolume ||
-    Number.isSafeInteger(row.quotes.alliance.buyoutUnits) && row.quotes.alliance.buyoutUnits >= minVolume) : [], resaleSort);
-  const lowVolume = validVolume && filterVolume ? profitable.length - rows.length : 0;
+  const volumeMatches = !validVolume ? [] : !filterVolume ? profitable : profitable.filter((row) =>
+    Number.isSafeInteger(row.quotes.alliance.buyoutUnits) && row.quotes.alliance.buyoutUnits >= minVolume);
+  const rows = sortResaleRows(spread.required ? volumeMatches.filter((row) =>
+    spreadObservations(spread.state, 'resale', row) >= spread.required) : volumeMatches, resaleSort);
+  const lowVolume = validVolume && filterVolume ? profitable.length - volumeMatches.length : 0;
   const unavailable = candidates.filter((row) => row.resale.status === 'unavailable').length;
   $('resale-count').textContent = snapshot ? `${count.format(rows.length)} opportunities${lowVolume ? ` · ${count.format(lowVolume)} below volume minimum or stock unknown` : ''}${unavailable ? ` · ${count.format(unavailable)} unpriced` : ''}` : '';
   const missingDepth = snapshot && snapshot.houses.neutral?.status === 'ok' && snapshot.neutralDepthVersion !== 1;
@@ -425,6 +480,7 @@ function renderResale() {
     details.title = `Show math: ${count.format(row.resale.profitableUnits)} profitable units across ${count.format(row.resale.profitableListings)} offers`;
     details.addEventListener('click', () => showProfit(row));
     profit.append(details);
+    appendSpread(profit, spread.state, 'resale', row);
     const marginCell = node('td', formatMargin(row.resale.expectedMargin), 'numeric');
     tr.append(name, categoryCell, alliance, stockCell(row.quotes.alliance), neutral, stockCell(row.quotes.neutral), profit, marginCell);
     return tr;
@@ -434,7 +490,8 @@ function renderResale() {
     : failedHouse ? 'Waiting for both auction houses.' : 'No profitable listings match these filters.';
   const detail = !snapshot ? hostedOrigin ? 'Use Refresh to check for published data.' : 'Open Local setup to connect Blizzard, or preview the sample table.'
     : missingDepth || failedHouse ? 'Use Collect now beside Last collection.'
-      : filterVolume ? 'Adjust the minimum Alliance stock or uncheck Filter low volume. Listed stock is a supply proxy, not completed sales. Neutral stock is not a minimum.'
+      : spread.required ? 'Change the profitable observations filter or the minimum Alliance stock.'
+        : filterVolume ? 'Adjust the minimum Alliance stock or uncheck Filter low volume. Listed stock is a supply proxy, not completed sales. Neutral stock is not a minimum.'
         : 'Only neutral buyouts below the Alliance minimum after its 5% sale fee appear here. Items without an Alliance ask or complete neutral price depth are unpriced.';
   $('resale-empty').replaceChildren(node('h3', title), node('p', detail));
   for (const button of document.querySelectorAll('.resale-sort')) button.closest('th').setAttribute('aria-sort', button.dataset.resaleSort === resaleSort.key ? resaleSort.direction === 1 ? 'ascending' : 'descending' : 'none');
@@ -594,12 +651,17 @@ if (hostedOrigin) {
 for (const id of ['search', 'price-basis', 'filter-low-volume', 'alliance-cheaper', 'volume-mode', 'volume-markets', 'min-volume', 'min-unit-profit', 'min-profit-volume']) $(id).addEventListener('input', () => { pages.market = 1; render(); });
 $('reset-trade-filters').addEventListener('click', () => {
   $('filter-low-volume').checked = true; $('alliance-cheaper').checked = true; $('volume-mode').value = 'auto'; $('volume-markets').value = 'both';
-  $('min-volume').value = '1000'; $('min-unit-profit').value = '0'; $('min-profit-volume').value = '1';
+  $('min-volume').value = '1000'; $('min-unit-profit').value = '0'; $('min-profit-volume').value = '1'; $('market-spread-hours').value = '0';
   pages.market = 1; renderMarket();
 });
 $('load-liquidity').addEventListener('click', loadLiquidity);
 $('trade-close').addEventListener('click', () => $('trade-dialog').close());
 for (const id of ['resale-search', 'resale-filter-low-volume', 'resale-min-volume']) $(id).addEventListener('input', () => { pages.resale = 1; renderResale(); });
+for (const view of ['market', 'resale']) $(`${view}-spread-hours`).addEventListener('input', () => {
+  if (Number($(`${view}-spread-hours`).value) && localSpread?.loaded && !localSpread.persistence) localSpread = undefined;
+  pages[view] = 1;
+  renderView(view);
+});
 for (const id of ['browser-search', 'browser-basis', 'browser-listed']) $(id).addEventListener('input', () => { pages.browser = 1; renderBrowser(); });
 for (const view of ['market', 'resale', 'browser']) for (const [direction, step] of [['prev', -1], ['next', 1]]) {
   $(`${view}-${direction}`).addEventListener('click', () => { pages[view] += step; renderView(view); });

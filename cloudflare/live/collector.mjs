@@ -6,12 +6,16 @@ import { BudgetError } from '../../src/request-budget.mjs';
 import { collectCatalog } from '../../src/catalog.mjs';
 import { FACTIONS, mergeRows } from '../../src/market.mjs';
 import { US_PVP } from '../../shared/market.mjs';
+import { hasPositiveSpread, MAX_SPREAD_HOURS, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, RETENTION = 30 * DAY;
 const CATALOG_KEY = 'collector-catalog-v1';
 const SCHEDULE_KEY = 'scheduled-collection';
 export const MAX_SNAPSHOT = 8 * 1024 * 1024;
+export const LATEST_SNAPSHOT_KEY = 'latest';
+
+class SnapshotLimitError extends Error {}
 
 export class MarketCollector extends DurableObject {
   async run({ force = false, scheduledTime } = {}) {
@@ -115,7 +119,11 @@ export class MarketCollector extends DurableObject {
         frames[faction] = bookParts(await day.readPublication(id, source, version));
       }
       phase = 'snapshot';
-      const { body, rows, retainedAt } = await encodeSnapshot(houses, frames, catalog, startedAt);
+      const persistence = await this.spreadPersistence(houses, frames).catch(() => null);
+      const { body, rows, retainedAt } = await encodeSnapshot(houses, frames, catalog, startedAt, persistence).catch((error) => {
+        if (persistence && error instanceof SnapshotLimitError) return encodeSnapshot(houses, frames, catalog, startedAt);
+        throw error;
+      });
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
       await this.ctx.storage.put('published', { catalog: catalog.generatedAt, versions });
@@ -126,6 +134,48 @@ export class MarketCollector extends DurableObject {
     } finally {
       client.dispose();
     }
+  }
+
+  async spreadPersistence(houses, frames) {
+    const previous = await this.env.LATEST.get(LATEST_SNAPSHOT_KEY, { type: 'stream' });
+    const persisted = previous && await readSpreadPrefix(previous.pipeThrough(new DecompressionStream('gzip')));
+    const routes = {};
+    const active = [];
+    for (const [name, pair] of Object.entries(SPREAD_ROUTES)) {
+      const prior = persisted?.routes?.[name];
+      const sources = spreadSources(houses, name);
+      const hour = sources && Math.floor(sources[0] / HOUR);
+      const priorHour = Math.floor(prior?.sources?.[0] / HOUR);
+      if (!sources || priorHour > hour) {
+        if (prior?.sources?.[0] >= Date.now() - 2 * DAY) routes[name] = prior;
+        continue;
+      }
+      const previous = priorHour === hour ? prior.previous : priorHour === hour - 1
+        ? Object.fromEntries(Object.entries(prior.counts).map(([key, [count]]) => [key, count])) : {};
+      const observations = priorHour === hour ? prior.observations : priorHour === hour - 1
+        ? Math.min((prior.observations ?? 0) + 1, MAX_SPREAD_HOURS) : 1;
+      const state = { sources, observations, previous, counts: {} };
+      routes[name] = state;
+      active.push({ name, pair, state });
+    }
+    if (!active.length) return { version: 1, routes };
+    for (let shard = 0; shard < SHARDS; shard++) {
+      const asks = {};
+      for (const faction of new Set(active.flatMap(({ pair }) => pair))) {
+        asks[faction] = new Map(unpackBlock(frames[faction][shard][0])
+          .filter(([, , price]) => price !== null)
+          .map(([id, variant, price]) => [`${id}:${variant}`, price]));
+      }
+      for (const { name, pair: [buy, sell], state } of active) {
+        for (const [key, buyPrice] of asks[buy]) {
+          const sellPrice = asks[sell].get(key);
+          if (!hasPositiveSpread(name, buyPrice, sellPrice)) continue;
+          const priorCount = state.previous[key] ?? 0;
+          state.counts[key] = [Math.min(priorCount + 1, MAX_SPREAD_HOURS), buyPrice, sellPrice];
+        }
+      }
+    }
+    return { version: 1, routes };
   }
 }
 
@@ -143,7 +193,7 @@ function quoteFor([itemId, variant, minBuyout, buyoutUnits], [units, bidOnlyAuct
   return quote;
 }
 
-export async function encodeSnapshot(houses, frames, catalog, now = Date.now()) {
+export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null) {
   const retainedAt = Math.min(Date.parse(catalog.retainedAt), ...Object.values(houses).map((h) => Date.parse(h.observedAt)));
   if (!(retainedAt > now - RETENTION)) throw Error('Cannot publish an expired market snapshot.');
   const header = {
@@ -158,7 +208,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now()) 
   let shard = 0, rows = 0, count = 0, unknownCount = 0;
   const source = new ReadableStream({
     start(controller) {
-      controller.enqueue(encoder.encode('{"snapshot":' + JSON.stringify(header).slice(0, -1) + ',"rows":['));
+      controller.enqueue(encoder.encode(snapshotPrefix(persistence) + JSON.stringify(header).slice(1, -1) + ',"rows":['));
     },
     pull(controller) {
       while (shard < SHARDS) {
@@ -191,7 +241,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now()) 
   let bytes = 0;
   for await (const chunk of compressed) {
     bytes += chunk.length;
-    if (bytes > MAX_SNAPSHOT) throw Error('Compressed snapshot exceeded the upload limit.');
+    if (bytes > MAX_SNAPSHOT) throw new SnapshotLimitError('Compressed snapshot exceeded the upload limit.');
     chunks.push(chunk);
   }
   return { body: Buffer.concat(chunks, bytes), rows, retainedAt };

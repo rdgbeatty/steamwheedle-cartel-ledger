@@ -12,6 +12,7 @@ const files = [
   'shared/market.mjs',
   'shared/resale.mjs',
   'shared/trade.mjs',
+  'shared/spread-persistence.mjs',
   'shared/items.mjs'
 ];
 
