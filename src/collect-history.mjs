@@ -18,12 +18,12 @@ export function encodeBook(records) {
   );
 }
 export async function publishBook(service, book, checked = Date.now()) {
-  const { house, source, documents, version, records } = book;
+  const { house, source, documents, version, records, commodityItems } = book;
   await service('upload', { house, source, checked, version }, encodeBook(records));
   await service(
     'check',
     { house },
-    JSON.stringify({ checked, status: 'changed', prior: { source, documents, version } })
+    JSON.stringify({ checked, status: 'changed', prior: { source, documents, version, commodityItems } })
   );
 }
 export async function runHistory({
@@ -71,7 +71,7 @@ export async function runHistory({
             JSON.stringify({
               checked: Date.now(),
               status: 'unchanged',
-              prior: { ...prior, documents: book.documents }
+              prior: { ...prior, documents: book.documents, commodityItems: book.commodityItems ?? prior.commodityItems }
             })
           );
           houses[faction] = cached;

@@ -81,9 +81,9 @@ export class MarketCollector extends DurableObject {
           if (result.frame) {
             await day.writePublication({ house, source: result.source, version: result.version, checked: Date.now() }, result.frame);
           }
-          const { version, source, documents } = result;
+          const { version, source, documents, commodityItems } = result;
           if (!result.cached) {
-            await this.env.EXPIRY.put('prior-' + house, JSON.stringify({ version, source, documents }), {
+            await this.env.EXPIRY.put('prior-' + house, JSON.stringify({ version, source, documents, commodityItems }), {
               expiration: Math.floor((source + RETENTION) / 1000)
             });
           }

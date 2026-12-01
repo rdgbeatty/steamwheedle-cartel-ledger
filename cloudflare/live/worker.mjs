@@ -1,8 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { HISTORY_BATCH_HOURS } from '../../shared/market.mjs';
 import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
+import { COMMODITY_BOOKS_PATH, commodityQuery, selectCommodities } from './commodity-books.mjs';
 
 export { MarketCollector };
 
@@ -15,6 +17,16 @@ const json = (body, status = 200) =>
 const historyJson = (body, status = 200) => Response.json(body, { status, headers: {
   'access-control-allow-origin': PAGES_ORIGIN, 'cache-control': 'no-store'
 } });
+const commodityHeaders = {
+  'access-control-allow-origin': PAGES_ORIGIN,
+  'access-control-expose-headers': 'ETag, Retry-After',
+  'cache-control': 'no-store'
+};
+const commodityError = (error, status) => Response.json({ error }, { status, headers: {
+  ...commodityHeaders,
+  ...(status === 503 ? { 'retry-after': '60' } : {}),
+  ...(status === 405 ? { allow: 'GET, OPTIONS' } : {})
+} });
 const hourNow = () => Math.floor(Date.now() / HOUR);
 const hourKey = (hour) => 'book-key-' + hour;
 const bytes = (input) => new Uint8Array(input);
@@ -22,6 +34,10 @@ const encode = (data) => Array.from(data, (b) => b.toString(16).padStart(2, '0')
 const decode = (hex) => Uint8Array.from(hex.match(/../g), (v) => parseInt(v, 16));
 const importKey = (hex) =>
   crypto.subtle.importKey('raw', decode(hex), 'AES-GCM', false, ['encrypt', 'decrypt']);
+const matchesETag = (validators, etag) => validators?.split(',').some((tag) => {
+  const value = tag.trim().replace(/^W\//, '');
+  return value === '*' || value === etag;
+});
 async function seal(key, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
@@ -164,8 +180,96 @@ export class BookDay extends DurableObject {
     return Uint8Array.from(Buffer.concat(chunks));
   }
 
+  hasPublications() {
+    return this.sql.exec("SELECT 1 FROM sqlite_master WHERE name='publications'").toArray().length > 0;
+  }
+
+  async loadKeys(hours) {
+    const missing = [...new Set(hours)].filter((hour) => !this.keys.has(hour) && hour > hourNow() - 2160);
+    if (missing.length) {
+      const values = await this.env.EXPIRY.get(missing.map(hourKey));
+      for (const hour of missing) {
+        const key = values.get(hourKey(hour));
+        if (key) this.keys.set(hour, await importKey(key));
+      }
+    }
+  }
+
+  async commodityBooks({ date, from, to, items }, validators) {
+    const selection = await selectCommodities(items, this.env.EXPIRY, HOUSES);
+    if (!selection) return commodityError('The current commodity list has not been collected. Try again later or specify items.', 503);
+    if (selection.tooLarge) return commodityError('The current commodity list exceeds the query limit. Specify a smaller item list.', 422);
+
+    const metadata = { version: 1, dataset: 'forever-us-pvp', date, from, to, selection };
+    const publications = this.hasPublications()
+      ? this.sql.exec('SELECT hour,house,source,version FROM publications WHERE hour BETWEEN ? AND ? ORDER BY hour,house', from, to).toArray()
+      : [];
+    const etag = '"' + createHash('sha256').update(JSON.stringify([metadata, publications])).digest('hex') + '"';
+    const headers = { ...commodityHeaders, etag };
+    if (matchesETag(validators, etag)) return new Response(null, { status: 304, headers });
+
+    const byShard = new Map();
+    for (const item of selection.items) {
+      const shard = item % SHARDS;
+      if (!byShard.has(shard)) byShard.set(shard, new Set());
+      byShard.get(shard).add(item);
+    }
+    if (byShard.size) {
+      await this.loadKeys(publications.map(({ hour }) => hour));
+      if (publications.some(({ hour }) => !this.keys.has(hour))) return commodityError('Market history is temporarily unavailable.', 503);
+    }
+
+    const encoder = new TextEncoder();
+    let index = 0;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(JSON.stringify(metadata).slice(0, -1) + ',"observations":['));
+      },
+      pull: async (controller) => {
+        if (index === publications.length) {
+          controller.enqueue(encoder.encode(']}'));
+          controller.close();
+          return;
+        }
+        const publication = publications[index];
+        const books = await this.readCommodityDepth(publication, byShard);
+        controller.enqueue(encoder.encode((index++ ? ',' : '') + JSON.stringify({ ...publication, books })));
+      }
+    });
+    return new Response(body, { headers: { ...headers, 'content-type': 'application/json; charset=utf-8' } });
+  }
+
+  async readCommodityDepth({ hour, house, source, version }, byShard) {
+    if (hour <= hourNow() - 2160) throw Error('Publication expired.');
+    if (!byShard.size) return [];
+    const key = this.keys.get(hour);
+    const shards = [...byShard.keys()];
+    const placeholders = shards.map(() => '?').join(',');
+    const blocks = this.sql.exec(
+      `SELECT shard,chart,depth FROM blocks JOIN publications USING(hour,house)
+       WHERE hour=? AND house=? AND source=? AND version=? AND shard IN (${placeholders})`,
+      hour, house, source, version, ...shards
+    ).toArray();
+    if (blocks.length !== shards.length) throw Error('Market history changed during this download.');
+    const books = [];
+    for (const { shard, chart, depth } of blocks) {
+      const ids = byShard.get(shard);
+      const quotes = unpackBlock(bytes(await open(key, chart)));
+      const matches = [];
+      for (const [index, [id, variant, price]] of quotes.entries()) {
+        if (!variant && price !== null && ids.has(id)) matches.push([index, id]);
+      }
+      if (!matches.length) continue;
+      const ladders = unpackBlock(bytes(await open(key, depth)));
+      for (const [index, id] of matches) {
+        books.push([id, ladders[index][2].map(([price, quantity]) => [price, quantity])]);
+      }
+    }
+    return books.sort(([a], [b]) => a - b);
+  }
+
   async read(item, variant, from, to, depthHouse) {
-    if (!this.sql.exec("SELECT 1 FROM sqlite_master WHERE name='publications'").toArray().length) return [];
+    if (!this.hasPublications()) return [];
     const columns = depthHouse ? 'b.chart,b.depth' : 'b.chart';
     const pubs = this.sql
       .exec(
@@ -181,14 +285,7 @@ export class BookDay extends DurableObject {
         ...(depthHouse ? [depthHouse] : [])
       )
       .toArray();
-    const missing = [...new Set(pubs.map((p) => p.hour))].filter(
-      (h) => !this.keys.has(h) && h > hourNow() - 2160
-    );
-    if (missing.length) {
-      const values = await this.env.EXPIRY.get(missing.map(hourKey));
-      for (const h of missing)
-        if (values.get(hourKey(h))) this.keys.set(h, await importKey(values.get(hourKey(h))));
-    }
+    await this.loadKeys(pubs.map(({ hour }) => hour));
     const result = [];
     for (const p of pubs) {
       if (p.hour <= hourNow() - 2160 || (depthHouse && p.house !== depthHouse)) continue;
@@ -304,8 +401,7 @@ async function serveSnapshot(request, env) {
   }
   headers.set('cache-control', 'public, max-age=' + Math.min(60, remaining) + ', must-revalidate');
   headers.set('etag', metadata.etag);
-  const validators = request.headers.get('if-none-match')?.split(',').map((tag) => tag.trim().replace(/^W\//, ''));
-  if (validators?.some((tag) => tag === '*' || tag === metadata.etag)) {
+  if (matchesETag(request.headers.get('if-none-match'), metadata.etag)) {
     await value.cancel();
     return new Response(null, { status: 304, headers });
   }
@@ -326,6 +422,19 @@ export default {
     const url = new URL(request.url),
       p = url.searchParams;
     if (request.method === 'GET' && url.pathname === '/api/snapshot') return serveSnapshot(request, env);
+    if (url.pathname === COMMODITY_BOOKS_PATH) {
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: {
+        ...commodityHeaders, 'access-control-allow-methods': 'GET', 'access-control-allow-headers': 'If-None-Match'
+      } });
+      if (request.method !== 'GET') return commodityError('Use GET to read commodity books.', 405);
+      const query = commodityQuery(p, hourNow());
+      if (!query) return commodityError('Invalid UTC date, source hours or item list.', 400);
+      try {
+        return await dayStub(env, query.from).commodityBooks(query, request.headers.get('if-none-match'));
+      } catch {
+        return commodityError('Market history is temporarily unavailable.', 503);
+      }
+    }
     const control = env.CONTROL.getByName('live');
     if (request.method === 'GET' && url.pathname === '/api/status')
       return json({ dataset: 'forever-us-pvp', houses: await control.status() });

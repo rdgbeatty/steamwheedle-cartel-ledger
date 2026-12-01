@@ -1,5 +1,6 @@
 export const MARKET_ORIGIN = 'https://gathering-ledger.gathering-ledger.workers.dev';
 export const HISTORY_BATCH_HOURS = 7 * 24;
+export const MAX_COMMODITY_ITEMS = 4_000;
 
 // Community-correlated mapping; the ruleset segment alone does not filter auction books.
 // Evidence and unresolved empty-house slots: docs/02-us-pvp-markets.md.

@@ -16,6 +16,7 @@ test('historical depth deduplicates overlapping feeds, preserves fractional stac
   const docs = [makeDoc([auction, { ...auction, id: 18, buyout: 0 }]), makeDoc([auction])];
   const book = await collectBook({ get: async () => docs.shift() }, 116);
   assert.deepEqual(book.records, [[3820, '', 8, 1, [[2.75, 4, 1, 11]]]]);
+  assert.deepEqual(book.commodityItems, [3820]);
   const block = splitBook(book.records)[3820 % 32],
     length = block.readUInt32LE();
   assert.deepEqual(JSON.parse(inflateSync(block.subarray(4, 4 + length))), [[3820, '', 2.75, 4]]);

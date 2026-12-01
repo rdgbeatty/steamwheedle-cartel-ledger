@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { reduceHouse } from './market.mjs';
 import { ALL_ITEMS_SCOPE } from '../shared/items.mjs';
-import { US_PVP } from '../shared/market.mjs';
+import { MAX_COMMODITY_ITEMS, US_PVP } from '../shared/market.mjs';
 
 export const BOOK_HOUSES = Object.values(US_PVP.houses);
 export const SHARDS = 32;
 const DAY = 86_400_000;
 
-// Capture the two feeds as one market. Only the anonymous price ladder leaves this function.
+// Capture the two feeds as one market and retain the commodity item IDs separately.
 export async function collectBook(client, house, prior = null, { requireSummary = false } = {}) {
   if (!BOOK_HOUSES.includes(house)) throw new Error('Unknown Forever US PvP house.');
   const path = '/data/wow/ruleset/1/auctions/' + house;
@@ -50,6 +50,12 @@ export async function collectBook(client, house, prior = null, { requireSummary 
     throw new Error('Missing or expired market source.');
   }
   const { quotes } = reduceHouse(docs, { scope: ALL_ITEMS_SCOPE, items: [] }, house, { priceDepth: true });
+  const commodityIds = new Set();
+  for (const { item } of docs[1].data.auctions ?? []) {
+    commodityIds.add(item.id);
+    if (commodityIds.size > MAX_COMMODITY_ITEMS) break;
+  }
+  const commodityItems = [...commodityIds].sort((a, b) => a - b);
   const records = quotes.map((q) => [
     q.itemId,
     q.variant,
@@ -67,10 +73,11 @@ export async function collectBook(client, house, prior = null, { requireSummary 
   if (!requireSummary && version === prior?.version)
     return {
       unchanged: true,
+      commodityItems,
       documents: documents.map((doc, i) => ({ ...doc, retainedAt: prior.documents[i].retainedAt }))
     };
   const summary = house === US_PVP.houses.neutral ? quotes : quotes.map(({ priceLevels, ...quote }) => quote);
-  return { house, version, source, documents, records, summary };
+  return { house, version, source, documents, records, summary, commodityItems };
 }
 
 // Store stock and minimum separately to let chart readers skip all the price levels.

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { normalizeAuction } from '../../shared/auction.mjs';
+import { MAX_COMMODITY_ITEMS } from '../../shared/market.mjs';
 import { ApiError } from '../../src/blizzard.mjs';
 
 export const SHARDS = 32;
@@ -207,13 +208,15 @@ export function unpackBlock(blob) {
 export async function captureHouse(client, house, prior, { force = false, limit = MAX_AUCTIONS } = {}) {
   const path = '/data/wow/ruleset/1/auctions/' + house;
   const endings = ['', '/commodities'];
+  const commodityItems = new Set();
   let book;
-  const readBody = (response, byteLimit) => readAuctions(response, byteLimit, house, (row) => {
+  const readBody = (index) => (response, byteLimit) => readAuctions(response, byteLimit, house, (row) => {
     book ??= new HouseBook(limit);
     book.add(row);
+    if (index === 1 && commodityItems.size <= MAX_COMMODITY_ITEMS) commodityItems.add(row.item.id);
   });
   const get = (index, forceBody = false) => client.get(path + endings[index], {
-    validators: prior?.documents[index], readBody, revalidate: true, forceBody: force || forceBody
+    validators: prior?.documents[index], readBody: readBody(index), revalidate: true, forceBody: force || forceBody
   });
   const docs = [];
   for (const index of endings.keys()) docs.push(await get(index));
@@ -237,7 +240,7 @@ export async function captureHouse(client, house, prior, { force = false, limit 
   const version = createHash('sha256').update(frame)
     .update(JSON.stringify([house, source, documents.map((doc) => doc.lastModified || doc.etag)]))
     .digest('hex');
-  return { source, documents, version, frame };
+  return { source, documents, version, frame, commodityItems: [...commodityItems].sort((a, b) => a - b) };
 }
 
 function feedMetadata({ lastModified, etag, retainedAt, observedAt, freshUntil }) {

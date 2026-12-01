@@ -11,7 +11,7 @@ const HOUR = 3600_000;
 const scope = { scope: ALL_ITEMS_SCOPE, items: [] };
 
 function auction(index, house) {
-  const id = index % 31_991 + 1;
+  const id = index % 3 === 0 || index % 50 === 0 ? 2_000_000 + index % 997 : index % 31_991 + 1;
   const quantity = index % 20 + 1;
   const price = (index % 1093) + house;
   const item = index % 19 ? { id } : { id, bonus_lists: [400, 100] };
@@ -64,11 +64,16 @@ test('Workers replay streams books, commits history and preserves the last good 
   const firstHour = Math.floor((Date.now() - 8 * HOUR) / HOUR) * HOUR;
   let source = firstHour + 120_000;
   const spreadItem = 1_000_001, spreadKey = spreadItem + ':';
+  const commodity = 1_000_002;
   const totals = { 110: Number(process.env.REPLAY_AUCTIONS ?? 20_000), 113: 6_000, 116: 2_500 };
   let invalidate = false, conditional = 0, tokens = 0;
   let allianceAsk = 100, hordeLag = 0;
   function* feed(house, commodities) {
     yield* listings(totals[house], house, commodities);
+    if (commodities) {
+      yield { id: 2 ** 39 + 1, item: { id: commodity }, quantity: 30, unit_price: 90 };
+      yield { id: 2 ** 39 + 2, item: { id: commodity }, quantity: 10, unit_price: 120 };
+    }
     if (!commodities) yield { id: 2 ** 39, item: { id: spreadItem }, quantity: 1,
       buyout: house === 110 ? allianceAsk : house === 113 ? 200 : 50 };
   }
@@ -118,6 +123,13 @@ test('Workers replay streams books, commits history and preserves the last good 
 
   const fetch = (path, options) => mf.dispatchFetch('http://market.test' + path, options);
   const run = (force = '') => fetch('/api/collector/run' + force, { method: 'POST', headers: { authorization: 'Bearer ' + ingest } });
+  const booksPath = (at, items) => {
+    const date = new Date(at).toISOString().slice(0, 10);
+    const hour = Math.floor(at / HOUR);
+    return `/api/commodity-books?date=${date}&from=${hour}&to=${hour}` + (items ? '&items=' + items.join(',') : '');
+  };
+  assert.equal((await fetch(booksPath(source))).status, 503);
+  assert.deepEqual((await (await fetch(booksPath(source, [commodity]))).json()).observations, []);
   const unauthorized = await fetch('/api/collector/run', { method: 'POST' });
   assert.equal(await unauthorized.json().then(({ error }) => error), 'Unauthorized');
   assert.equal(unauthorized.status, 401);
@@ -140,7 +152,7 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(snapshot.retainedAt, new Date(source).toISOString());
   assert.equal(snapshot.rows.find(({ key }) => key === '1:').name, 'Fixture Herb');
   const reference = reduceHouse([false, true].map((f) => ({
-    data: { id: 116, auctions: Array.from(listings(totals[116], 116, f)) }
+    data: { id: 116, auctions: Array.from(feed(116, f)) }
   })), scope, 116);
   const quotes = new Map(snapshot.rows.map(({ key, quotes }) => [key, quotes.neutral]));
   for (const quote of reference.quotes) assert.deepEqual(quotes.get(quote.itemId + ':' + quote.variant), quote);
@@ -157,6 +169,35 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal((await chart.json()).points.length, 3);
   const order = await (await fetch('/api/book?house=116&item=2&from=' + hour + '&to=' + hour)).json();
   assert.deepEqual(order.points[0].book, [2, 0, [[117.5, 2, 1, 235]]]);
+
+  const invalidDate = await fetch('/api/commodity-books?date=2026-02-30');
+  assert.equal(invalidDate.status, 400);
+  assert.equal((await fetch(booksPath(source, [0]))).status, 400);
+  assert.equal((await fetch(booksPath(source, [commodity]) + '&invalid=true', { method: 'POST' })).status, 405);
+  const preflight = await fetch(booksPath(source), { method: 'OPTIONS' });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-headers'), 'If-None-Match');
+  const defaultBooks = await fetch(booksPath(source));
+  assert.equal(defaultBooks.status, 200);
+  assert.equal(defaultBooks.headers.get('access-control-allow-origin'), pagesOrigin);
+  assert.match(defaultBooks.headers.get('access-control-expose-headers'), /ETag/);
+  const defaultTag = defaultBooks.headers.get('etag');
+  const bundleBooks = await defaultBooks.json();
+  assert.equal(bundleBooks.selection.basis, 'current-commodity-feed');
+  assert.ok(bundleBooks.selection.items.includes(commodity));
+  assert.ok(!bundleBooks.selection.items.includes(spreadItem));
+  assert.equal(bundleBooks.observations.length, 3);
+  for (const observation of bundleBooks.observations) {
+    assert.equal(observation.hour, hour);
+    assert.equal(observation.source, source);
+    assert.deepEqual(observation.books.find(([id]) => id === commodity), [commodity, [[90, 30], [120, 10]]]);
+  }
+  assert.equal((await fetch(booksPath(source), { headers: { 'if-none-match': defaultTag } })).status, 304);
+  const explicit = await (await fetch(booksPath(source, [spreadItem, 3_000_000, 2, 2]))).json();
+  assert.deepEqual(explicit.selection, { basis: 'requested-items', items: [2, spreadItem, 3_000_000] });
+  assert.deepEqual(explicit.observations.find(({ house }) => house === 116).books, [
+    [2, [[117.5, 2]]], [spreadItem, [[50, 1]]]
+  ]);
   assert.deepEqual(await (await run()).json(), { status: 'unchanged', requests: 0 });
   assert.equal(conditional, 0);
   assert.ok((await (await fetch('/api/status')).json()).houses.every(({ status }) => status === 'cached'));
@@ -226,9 +267,16 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(tokens, 8);
 
   // Multiple versions in the same source hour may revise a spread without lengthening its streak.
+  const originalHour = await fetch(booksPath(source, [spreadItem]));
+  const originalTag = originalHour.headers.get('etag');
+  await originalHour.json();
   source += 60_000;
   allianceAsk = 300;
   assert.equal((await (await run('?force=1')).json()).status, 'published');
+  const correctedBooks = await fetch(booksPath(source, [spreadItem]), { headers: { 'if-none-match': originalTag } });
+  assert.equal(correctedBooks.status, 200);
+  assert.notEqual(correctedBooks.headers.get('etag'), originalTag);
+  assert.deepEqual((await correctedBooks.json()).observations.find(({ house }) => house === 110).books, [[spreadItem, [[300, 1]]]]);
   let revised = (await (await fetch('/api/snapshot')).json()).snapshot.spreadPersistence.routes;
   assert.equal(revised.market.counts[spreadKey], undefined);
   assert.equal(revised.resale.counts[spreadKey][0], 5);
@@ -257,4 +305,11 @@ test('Workers replay streams books, commits history and preserves the last good 
   const afterGap = (await (await fetch('/api/snapshot')).json()).snapshot;
   assert.deepEqual(afterGap.spreadPersistence.routes.market.counts[spreadKey], [1, 102, 200]);
   assert.equal(afterGap.spreadPersistence.routes.market.observations, 1);
+
+  const date = new Date(source).toISOString().slice(0, 10);
+  const day = await (await fetch(`/api/commodity-books?date=${date}&items=${spreadItem}`)).json();
+  const archived = await (await fetch(`/api/history?item=${spreadItem}&from=${day.from}&to=${day.to}`)).json();
+  assert.deepEqual(day.observations.map(({ hour, house, source, books }) => ({
+    hour, house, source, price: books[0][1][0][0]
+  })), archived.points.map(({ hour, house, source, price }) => ({ hour, house, source, price })));
 });

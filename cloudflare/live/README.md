@@ -20,6 +20,38 @@ The optional snapshot prefix counts paired, consecutive hourly source observatio
 
 An additional read of the latest publication retrieves at most 512 KiB of decoded prefix, with the same expiry as the snapshot. Persisting it uses the existing snapshot write. A fresh installation, a recovery-tool snapshot, an unavailable prior KV read, or an oversized prefix can restart the count. Normal market prices remain available during warmup. An opted-in filter requires proof for the chosen observation count.
 
+## Commodity books
+
+`GET /api/commodity-books?date=YYYY-MM-DD` streams a UTC day from the existing history objects. Optional `from` and `to` are inclusive UTC epoch hours within the date, using the same units as `/api/history`. By default the response includes the retained hours of that date through the current UTC source hour. Specify `items=13467,13755,6889` for up to 1,500 explicit base-item IDs, subject to the platform URL size limit. The response uses format `version: 1` and `dataset: "forever-us-pvp"`.
+
+By default `selection.basis` is `current-commodity-feed`. The collector records the base item IDs seen in the commodities feed for each house in its existing `prior-*` metadata. The endpoint uses the union of the three lists, with a maximum of 4,000 IDs. Older books use this current universe. Each returned ladder is drawn from the deduplicated combined book for that hour. An explicit selection uses `requested-items` and works with the older archive before all three commodity lists are available.
+
+```json
+{
+  "version": 1,
+  "dataset": "forever-us-pvp",
+  "date": "2026-11-30",
+  "from": 498891,
+  "to": 498891,
+  "selection": { "basis": "requested-items", "items": [13755] },
+  "observations": [
+    {
+      "hour": 498891,
+      "house": 110,
+      "source": 1796008200000,
+      "version": "example-publication-version",
+      "books": [[13755, [[297, 20], [310, 40]]]]
+    }
+  ]
+}
+```
+
+An observation contains the archive’s hour, house ID, source time in Unix milliseconds, and publication version. `books` holds `[itemId, levels]` pairs, with each level `[unitAskInCopper, listedQuantity]` in price order. Prices can be fractional for whole-stack listings. An observed house-hour can have `books: []`. A missing house-hour represents a gap. Within a returned observation, an omitted selected ID has no buyout ladder for its base item. Alliance is 110, Horde is 113, and Neutral is 116.
+
+Store the response ETag and send `If-None-Match` with the same query to revalidate it. The Worker supports Pages CORS preflight for that header and exposes `ETag` and `Retry-After`. `304` skips the price blocks. Bad dates and ranges return `400`. A default cohort exceeding the limit returns `422`. If the commodity lists are warming up or history is temporarily unavailable, `503` includes `Retry-After`. A correction can supersede a publication during streaming. If a download fails to parse, retry and retain the previous complete browser copy. An hour ages out 90 days after its UTC source hour.
+
+The rollout uses the existing Worker, SQLite objects and KV bindings. Verify with an explicit item list against an archived date, then verify the default selection after the collector has captured all three commodity feeds. Each request reads at most one UTC date and streams one observation at a time. Reading a full three-house day can touch 2,304 compressed blocks before SQLite lookup overhead. Conditional checks read publication metadata. Track observed payload size, duration and read usage before deciding on a server response cache. [Endpoint decision](../../docs/12-commodity-books-endpoint.md) · [Cloudflare compression](https://developers.cloudflare.com/speed/optimization/content/compression/)
+
 ## Operating the collector
 
 - With Node 24, install dependencies using `npm ci --prefix cloudflare` and deploy from the repository root with `./cloudflare/node_modules/.bin/wrangler deploy --config cloudflare/live/wrangler.jsonc --experimental-auto-create`. Preserve the `BookDay` and `LiveControl` namespaces and the existing expiry-key KV binding during deploys. Use the deployed live Worker URL for the collector.
