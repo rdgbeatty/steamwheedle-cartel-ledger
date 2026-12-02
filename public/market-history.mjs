@@ -1,6 +1,7 @@
 import { HISTORY_BATCH_HOURS, US_PVP } from '../shared/market.mjs';
-import { compactNumber, splitCopper } from './format.mjs';
+import { compactPriceLabel, unitPriceLabel } from './format.mjs';
 import { closeOnBackdropClick } from './dialog.mjs';
+import { bookDepthDialog } from './book-depth.mjs';
 
 const HOUR_MS = 3_600_000;
 const MARKETS = [
@@ -11,17 +12,6 @@ const MARKETS = [
 const timeLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', timeZoneName: 'short' });
 const axisTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric' });
 const stockFormat = new Intl.NumberFormat();
-
-function priceLabel(value) {
-  const [gold, silver, copper] = splitCopper(value);
-  return [gold && gold + 'g', silver && silver + 's', copper && copper + 'c'].filter(Boolean).join(' ') || '0c';
-}
-
-function axisPrice(value) {
-  if (value >= 10_000) return compactNumber(value / 10_000) + 'g';
-  if (value >= 100) return compactNumber(value / 100) + 's';
-  return compactNumber(value) + 'c';
-}
 
 // Emit segments between real buyouts only. A longer span uses a dashed path.
 export function priceSegments(points) {
@@ -63,7 +53,7 @@ function drawChart(canvas, { from, to, series, selectedHour }) {
     ctx.fillStyle = '#303a3d';
     ctx.fillRect(left, y(value), right - left, 1);
     ctx.fillStyle = '#a6b1af';
-    ctx.fillText(axisPrice(value), 6, y(value) + 4);
+    ctx.fillText(compactPriceLabel(value), 6, y(value) + 4);
   }
   ctx.fillText(axisTime.format(from * HOUR_MS), left, height - 7);
   ctx.textAlign = 'right';
@@ -113,7 +103,20 @@ function prepareSeries(chunks) {
 export function historyDialog(origin) {
   const get = (id) => document.getElementById('history-' + id);
   const dialog = get('dialog'), canvas = get('chart'), slider = get('hour'), range = get('range');
+  const depth = origin ? bookDepthDialog(origin, get) : null;
+  const tabs = [get('price-tab'), get('depth-tab')];
   let opening, run, plot;
+
+  function selectTab(index) {
+    for (const [tabIndex, tab] of tabs.entries()) {
+      tab.setAttribute('aria-selected', String(tabIndex === index));
+      tab.tabIndex = tabIndex === index ? 0 : -1;
+    }
+    get('price-panel').hidden = index === 1;
+    get('depth-panel').hidden = index === 0;
+    if (index === 1) return depth.show(opening.row.id);
+    if (run && !canvas.hidden) plot = drawChart(canvas, run);
+  }
 
   function inspect(hour) {
     run.selectedHour = hour;
@@ -135,7 +138,7 @@ export function historyDialog(origin) {
       const state = chunk.state === 'failed' ? 'Couldn’t load'
         : chunk.state === 'loading' ? 'Loading…' : 'No observation';
       for (const value of [
-        point ? (point.price === null ? 'No buyout listings' : priceLabel(point.price)) : state,
+        point ? (point.price === null ? 'No buyout listings' : unitPriceLabel(point.price)) : state,
         point ? stockFormat.format(point.stock) : '—',
         points.size + ' / ' + (run.to - run.from + 1)
       ]) {
@@ -209,6 +212,18 @@ export function historyDialog(origin) {
     if (hour !== run.selectedHour) inspect(hour);
   }
 
+  if (depth) {
+    for (const [index, tab] of tabs.entries()) {
+      tab.addEventListener('click', () => selectTab(index));
+      tab.addEventListener('keydown', (event) => {
+        const target = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        tabs[target].focus();
+        selectTab(target);
+      });
+    }
+  }
   range.addEventListener('change', selectRange);
   slider.addEventListener('input', () => selectHour(Number(slider.value)));
   canvas.addEventListener('pointerdown', (event) => {
@@ -226,6 +241,7 @@ export function historyDialog(origin) {
     if (dialog.open) return;
     run?.controller.abort();
     run = null;
+    depth?.close();
     if (!opening) return;
     const { trigger, section } = opening;
     const replacement = trigger.isConnected === false && Array.from(section?.querySelectorAll('.item-name') ?? [])
@@ -235,9 +251,13 @@ export function historyDialog(origin) {
   });
 
   return (row, trigger) => {
+    depth?.close();
     opening = { row, trigger, section: trigger.closest('section') };
-    get('title').textContent = row.name + ' · Price history';
+    const hasDepth = Boolean(depth && !row.variant);
+    get('title').textContent = row.name + (hasDepth ? ' · Market history' : ' · Price history');
     get('item').textContent = '#' + row.id + (row.variant ? ' · Item variant' : '');
+    get('tabs').hidden = !hasDepth;
+    selectTab(0);
     range.value = '1';
     if (!dialog.open) dialog.showModal();
     return selectRange();

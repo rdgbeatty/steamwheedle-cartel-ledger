@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { priceSegments } from '../public/market-history.mjs';
+import { createBookDayCache } from '../public/book-depth.mjs';
 
 test('price lines use observed endpoints, with dashed spans across any missing prices', () => {
   const points = [
@@ -16,4 +17,34 @@ test('price lines use observed endpoints, with dashed spans across any missing p
     { start: points[3], end: points[4], interpolated: false }
   ]);
   assert.deepEqual(priceSegments(points.slice(0, 3)), []);
+});
+
+test('depth cache keeps a complete day on invalid refresh and replaces it on a valid correction', async () => {
+  const HOUR = 3_600_000;
+  const day = 498888, item = 13755;
+  const signal = new AbortController().signal;
+  let clock = day * HOUR + 36 * HOUR;
+  const replies = [
+    { tag: '"a"', levels: [[297, 20]] },
+    { tag: '"broken"', levels: [[297, -20]] },
+    { tag: '"b"', levels: [[310, 25]] }
+  ];
+  const validators = [];
+  const cache = createBookDayCache('https://market.example', async (_, options) => {
+    validators.push(options.headers?.['If-None-Match']);
+    const { tag, levels } = replies.shift();
+    return Response.json({
+      version: 1, date: new Date(day * HOUR).toISOString().slice(0, 10), from: day, to: day + 23,
+      selection: { items: [item] }, observations: [{ hour: day, house: 110, source: day * HOUR, books: [[item, levels]] }]
+    }, { headers: { etag: tag } });
+  }, () => clock);
+  const first = await cache.load(item, day, signal);
+  clock += 6 * 60_000;
+  await assert.rejects(cache.load(item, day, signal), /Invalid book depth ladder/);
+  assert.equal(cache.peek(item, day), first);
+  const corrected = await cache.load(item, day, signal);
+  assert.deepEqual(corrected.get(110).get(day).levels, [[310, 25]]);
+  assert.deepEqual(validators, [undefined, '"a"', '"a"']);
+  clock = (day + 90 * 24) * HOUR;
+  assert.equal(cache.peek(item, day), undefined);
 });

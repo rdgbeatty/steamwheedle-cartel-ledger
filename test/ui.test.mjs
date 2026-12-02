@@ -12,7 +12,13 @@ class Element {
   }
   set textContent(value) { this.children = []; this.text = String(value); }
   get textContent() { return (this.text ?? '') + this.children.map((child) => child.textContent ?? '').join(''); }
-  append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  append(...children) {
+    for (const child of children) {
+      if (child.tagName === '#fragment') { this.append(...child.children); continue; }
+      child.parent = this;
+      this.children.push(child);
+    }
+  }
   replaceChildren(...children) { this.text = ''; this.children = []; this.append(...children); }
   get firstChild() { return this.children[0]; }
   addEventListener(event, handler) { this.listeners[event] = handler; }
@@ -29,7 +35,7 @@ class Element {
 }
 
 let uiRun = 0;
-async function withUI({ configured = false, initialSnapshot = null, initialLiquidity = null, initialNeutralReport = null, collection = null, hostedOrigin, historyFixture, spreadFixture } = {}, run) {
+async function withUI({ configured = false, initialSnapshot = null, initialLiquidity = null, initialNeutralReport = null, collection = null, hostedOrigin, historyFixture, spreadFixture, bookFixture } = {}, run) {
   const original = Object.fromEntries(['document', 'fetch', 'location', 'setInterval', 'setTimeout', 'clearTimeout'].map((key) => [key, globalThis[key]]));
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
@@ -42,6 +48,7 @@ async function withUI({ configured = false, initialSnapshot = null, initialLiqui
   elements['volume-mode'].value = 'auto'; elements['volume-markets'].value = 'both';
   elements['min-volume'].value = '1000'; elements['min-unit-profit'].value = '0'; elements['min-profit-volume'].value = '1'; elements['alliance-cheaper'].checked = true;
   elements['neutral-match'].value = '280';
+  elements['history-depth-house'].value = '110';
   const buttons = [...html.matchAll(/data-sort="([^"]+)"/g)].map((match) => {
     const key = match[1];
     const th = new Element('th'), button = new Element('button'); button.dataset.sort = key; th.append(button); return button;
@@ -53,7 +60,7 @@ async function withUI({ configured = false, initialSnapshot = null, initialLiqui
     const th = new Element('th'), button = new Element('button'); button.dataset.browserSort = match[1]; th.append(button); return button;
   });
   const calls = [], intervals = [], timeouts = [];
-  globalThis.document = { documentElement: { dataset: { marketSource: hostedOrigin } }, getElementById: (id) => elements[id], createElement: (tag) => new Element(tag), createTextNode: (text) => { const node = new Element('text'); node.textContent = text; return node; }, querySelectorAll: (selector) => selector === '.sort' ? buttons : selector === '.resale-sort' ? resaleButtons : selector === '.browser-sort' ? browserButtons : [] };
+  globalThis.document = { documentElement: { dataset: { marketSource: hostedOrigin } }, getElementById: (id) => elements[id], createElement: (tag) => new Element(tag), createDocumentFragment: () => new Element('#fragment'), createTextNode: (text) => { const node = new Element('text'); node.textContent = text; return node; }, querySelectorAll: (selector) => selector === '.sort' ? buttons : selector === '.resale-sort' ? resaleButtons : selector === '.browser-sort' ? browserButtons : [] };
   globalThis.location = { origin: 'http://localhost:4174' };
   globalThis.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return 0; };
   globalThis.setTimeout = (fn, ms) => { const timer = { fn, ms, cancelled: false, unref() {} }; timeouts.push(timer); return timer; };
@@ -61,6 +68,7 @@ async function withUI({ configured = false, initialSnapshot = null, initialLiqui
   globalThis.fetch = async (path, options) => {
     calls.push({ path, options });
     if (historyFixture && new URL(path, location.origin).pathname === '/api/history') return historyFixture(path, options);
+    if (bookFixture && new URL(path, location.origin).pathname === '/api/commodity-books') return bookFixture(path, options);
     if (spreadFixture && path === '/api/spread') return spreadFixture();
     const body = path === '/api/status' ? { csrf: 'local-test', job: { state: 'idle', message: 'Ready' }, configured, collection, clientId: '', settings: { selected: {}, discovery: configured ? {} : null } }
       : path === '/api/demo' ? { snapshot: demoSnapshot() } : path === '/api/snapshot' || (hostedOrigin && path === hostedOrigin + '/api/snapshot') ? { snapshot: liveSnapshot } : path === '/api/liquidity' ? { liquidity: initialLiquidity } : path === '/api/neutral-books' ? { report: initialNeutralReport } : { ok: true };
@@ -643,6 +651,7 @@ test('opening a hosted item requests its variant on demand and preserves availab
     assert.equal(attempts, 0);
     assert.equal((await link.trigger('click')).defaultPrevented, true);
     assert.equal(elements['history-dialog'].open, true);
+    assert.equal(elements['history-tabs'].hidden, true);
     assert.equal(attempts, 1);
     const query = new URL(calls.at(-1).path).searchParams;
     assert.equal(query.get('item'), String(row.id));
@@ -680,5 +689,66 @@ test('opening a hosted item requests its variant on demand and preserves availab
     assert.equal(dialog.open, false);
     await dialog.trigger('close');
     assert.equal(link.focused, true);
+  });
+});
+
+test('Pages book depth loads on demand, compares observed books and reuses validated days', async () => {
+  const HOUR = 3_600_000;
+  const today = Math.floor(Date.now() / (24 * HOUR)) * 24;
+  const date = (hour) => new Date(hour * HOUR).toISOString().slice(0, 10);
+  const hostedOrigin = 'https://test.example';
+  const initialSnapshot = { ...demoSnapshot(), mode: 'live', publicVersion: 1, retainedAt: new Date().toISOString() };
+  const row = initialSnapshot.rows.find((item) => !item.variant);
+  const observation = (hour, house, levels) => ({ hour, house, source: hour * HOUR + 60_000, books: levels.length ? [[row.id, levels]] : [] });
+  const bookFixture = (path, options) => {
+    const query = new URL(path).searchParams;
+    assert.equal(query.get('items'), String(row.id));
+    const day = query.get('date');
+    const to = day === date(today) ? today + 10 : today - 1;
+    const from = day === date(today) ? today : today - 24;
+    if (options.headers?.['If-None-Match'] === '"books"') return new Response(null, { status: 304 });
+    return Response.json({ version: 1, date: day, from, to, selection: { items: [row.id] }, observations: day === date(today)
+      ? [observation(today + 1, 110, [[240, 10]]), observation(today + 3, 110, []), observation(today + 3, 113, [[400, 15]])]
+      : [observation(today - 1, 110, [[240, 5]])] }, { headers: { etag: '"books"' } });
+  };
+  const historyFixture = () => Response.json({ points: [] });
+  await withUI({ hostedOrigin, initialSnapshot, historyFixture, bookFixture }, async ({ elements, calls, setClock }) => {
+    setClock((today + 10) * HOUR);
+    const bookCalls = () => calls.filter(({ path }) => path.includes('/api/commodity-books?'));
+    const inspect = async (hour) => {
+      elements['history-depth-hour'].value = String(hour);
+      await elements['history-depth-hour'].trigger('input');
+    };
+    await elements['browser-tab'].trigger();
+    const link = elements['browser-rows'].children.find((tr) => tr.textContent.includes(row.name)).children[0].children[0];
+    await link.trigger();
+    assert.equal(elements['history-tabs'].hidden, false);
+    assert.equal(bookCalls().length, 0);
+    await elements['history-depth-tab'].trigger();
+    assert.equal(elements['history-depth-tab'].attributes['aria-selected'], 'true');
+    assert.equal(bookCalls().length, 1);
+    assert.match(elements['history-depth-selection'].textContent, /No buyout listings.*Compared with/);
+    assert.deepEqual(elements['history-depth-values'].children[0].children.map((cell) => cell.textContent), ['2s 40c', '10', '0', '-10']);
+    await inspect(today + 2);
+    assert.match(elements['history-depth-selection'].textContent, /No observation for this hour/);
+    assert.equal(elements['history-depth-table'].hidden, true);
+    elements['history-depth-house'].value = '113';
+    await elements['history-depth-house'].trigger('change');
+    await inspect(today + 3);
+    assert.deepEqual(elements['history-depth-values'].children[0].children.map((cell) => cell.textContent), ['4s', '—', '15', '—']);
+    assert.equal(bookCalls().length, 1);
+    elements['history-depth-house'].value = '110';
+    await elements['history-depth-house'].trigger('change');
+    await inspect(today + 1);
+    await elements['history-depth-compare'].trigger();
+    assert.deepEqual(elements['history-depth-values'].children[0].children.map((cell) => cell.textContent), ['2s 40c', '5', '10', '+5']);
+    assert.deepEqual(bookCalls().map(({ path }) => new URL(path).searchParams.get('date')), [date(today), date(today - 24)]);
+    await elements['history-depth-prev'].trigger();
+    await elements['history-depth-next'].trigger();
+    assert.equal(bookCalls().length, 2);
+    setClock((today + 10) * HOUR + 6 * 60_000);
+    await elements['history-depth-prev'].trigger();
+    assert.equal(bookCalls().at(-1).options.headers['If-None-Match'], '"books"');
+    assert.equal(elements['history-depth-table'].hidden, false);
   });
 });

@@ -1,6 +1,10 @@
 # Steamwheedle Cartel Ledger
 
-The live US PvP history chart covers Alliance 110, Horde 113 and Neutral 116. Select an item name in the local tables to open its chart, including its equipment variant. Cloudflare runs hourly collection and checks for recovery 15 minutes later. Each house has up to one observation per source hour. The chart shows minimum unit buyout and listed buyout quantity, with gaps where observations are missing. The archive retains anonymous price levels for up to 90 days. [Live viewer](https://gathering-ledger.gathering-ledger.workers.dev/), [collector operations](cloudflare/live/README.md)
+The [GitHub Pages app](https://rdgbeatty.github.io/steamwheedle-cartel-ledger/) is the production trading interface for US PvP Alliance 110, Horde 113 and Neutral 116. Select an item name to open its price history, including equipment variants. For base items, select **Book depth** to see listed stock by price and hour, compare the selected ladder with the previous observed book, or switch houses. The date picker uses UTC. Cloudflare collects hourly and checks for recovery 15 minutes later. The archive retains anonymous price levels for up to 90 days. [Book depth decision](docs/13-book-depth.md) · [Collector operations](cloudflare/live/README.md)
+
+## Legacy localhost app
+
+Localhost is available for testing and existing local workflows. [Localhost decision brief](docs/localhost-disposition.md)
 
 The local collector, trading tables and data browser cover **all Forever items** in those three US PvP houses. The local app runs on **Node 18.18+** without installing dependencies. [Market mapping](docs/02-us-pvp-markets.md)
 

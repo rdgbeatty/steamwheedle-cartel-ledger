@@ -9,6 +9,7 @@ const files = [
   'public/market-table.css',
   'public/market-history.css',
   'public/market-history.mjs',
+  'public/book-depth.mjs',
   'shared/market.mjs',
   'shared/resale.mjs',
   'shared/trade.mjs',

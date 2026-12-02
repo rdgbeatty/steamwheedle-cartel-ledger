@@ -189,32 +189,75 @@
         <div><h2 id="history-title">Price history</h2><p class="fine" id="history-item"></p></div>
         <button type="button" id="history-close" autofocus>Close ×</button>
       </div>
-      <div class="history-controls">
-        <label for="history-range">Range
-          <select id="history-range"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
-        </label>
-        <p id="history-legend" class="fine"><span class="history-dash" aria-hidden="true"></span> Dashed lines interpolate between observed prices.</p>
+      <div id="history-tabs" class="view-tabs history-tabs" role="tablist" aria-label="Market history view" hidden>
+        <button type="button" id="history-price-tab" role="tab" aria-selected="true" aria-controls="history-price-panel">Price history</button>
+        <button type="button" id="history-depth-tab" role="tab" aria-selected="false" aria-controls="history-depth-panel" tabindex="-1">Book depth</button>
       </div>
-      <p id="history-status" class="fine" role="status"></p>
-      <div class="history-plot">
-        <canvas id="history-chart" role="img" aria-label="Hourly minimum buyout by auction house" aria-describedby="history-legend" hidden></canvas>
-      </div>
-      <div id="history-inspector" hidden>
-        <div class="history-hour">
-          <label for="history-hour">Inspect hour</label>
-          <input type="range" id="history-hour" step="1">
-          <time id="history-time"></time>
+      <div id="history-price-panel" role="tabpanel" aria-labelledby="history-price-tab">
+        <div class="history-controls">
+          <label for="history-range">Range
+            <select id="history-range"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+          </label>
+          <p id="history-legend" class="fine"><span class="history-dash" aria-hidden="true"></span> Dashed lines interpolate between observed prices.</p>
         </div>
-        <div class="table-scroll history-values">
-          <table>
-            <thead><tr><th scope="col">Market</th><th scope="col">Minimum ask</th><th scope="col">Buyout stock</th><th scope="col">Hours observed</th></tr></thead>
-            <tbody id="history-values"></tbody>
-          </table>
+        <p id="history-status" class="fine" role="status"></p>
+        <div class="history-plot">
+          <canvas id="history-chart" role="img" aria-label="Hourly minimum buyout by auction house" aria-describedby="history-legend" hidden></canvas>
+        </div>
+        <div id="history-inspector" hidden>
+          <div class="history-hour">
+            <label for="history-hour">Inspect hour</label>
+            <input type="range" id="history-hour" step="1">
+            <time id="history-time"></time>
+          </div>
+          <div class="table-scroll history-values">
+            <table>
+              <thead><tr><th scope="col">Market</th><th scope="col">Minimum ask</th><th scope="col">Buyout stock</th><th scope="col">Hours observed</th></tr></thead>
+              <tbody id="history-values"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="history-actions">
+          <button type="button" id="history-retry" hidden>Retry unavailable hours</button>
+          <a id="history-standalone" target="_blank" rel="noopener noreferrer">Open full page ↗</a>
         </div>
       </div>
-      <div class="history-actions">
-        <button type="button" id="history-retry" hidden>Retry unavailable hours</button>
-        <a id="history-standalone" target="_blank" rel="noopener noreferrer">Open full page ↗</a>
+      <div id="history-depth-panel" role="tabpanel" aria-labelledby="history-depth-tab" hidden>
+        <div class="history-controls depth-controls">
+          <label for="history-depth-house">House
+            <select id="history-depth-house"><option value="110">Alliance</option><option value="113">Horde</option><option value="116">Neutral</option></select>
+          </label>
+          <div class="depth-date-controls">
+            <button type="button" id="history-depth-prev" aria-label="Previous UTC day">‹</button>
+            <label for="history-depth-date">UTC date <input type="date" id="history-depth-date"></label>
+            <button type="button" id="history-depth-next" aria-label="Next UTC day">›</button>
+          </div>
+        </div>
+        <p id="history-depth-status" class="fine" role="status"></p>
+        <button type="button" id="history-depth-retry" hidden>Retry book depth</button>
+        <canvas id="history-depth-chart" role="img" aria-label="Hourly listed units by ask price" aria-describedby="history-depth-legend" hidden></canvas>
+        <div id="history-depth-inspector" hidden>
+          <div id="history-depth-legend" class="depth-legend fine">
+            <span>Log price scale</span>
+            <span><i class="depth-scale" aria-hidden="true"></i> Fewer to more units</span>
+            <span><i class="depth-gap" aria-hidden="true"></i> No observation</span>
+          </div>
+          <div class="history-hour">
+            <label for="history-depth-hour">Inspect hour</label>
+            <input type="range" id="history-depth-hour" step="1">
+            <time id="history-depth-time"></time>
+          </div>
+          <div class="depth-selection">
+            <p id="history-depth-selection" class="fine" role="status"></p>
+            <button type="button" id="history-depth-compare" hidden>Load previous day for comparison</button>
+          </div>
+          <div class="table-scroll history-values depth-values" id="history-depth-table" hidden>
+            <table aria-label="Units listed at each ask price before and at the selected observation">
+              <thead><tr><th scope="col">Unit ask</th><th scope="col" class="numeric">Prior units</th><th scope="col" class="numeric">Listed units</th><th scope="col" class="numeric">Change</th></tr></thead>
+              <tbody id="history-depth-values"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </dialog>
 

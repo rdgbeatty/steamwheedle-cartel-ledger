@@ -16,3 +16,14 @@ export function compactNumber(value) {
   if (scaled >= 1000) return value.toExponential(2);
   return `${scaled}${suffixes[group]}`;
 }
+
+export function unitPriceLabel(value) {
+  const [gold, silver, copper] = splitCopper(value);
+  return [gold && gold + 'g', silver && silver + 's', copper && copper + 'c'].filter(Boolean).join(' ') || '0c';
+}
+
+export function compactPriceLabel(value) {
+  if (value >= 10_000) return compactNumber(value / 10_000) + 'g';
+  if (value >= 100) return compactNumber(value / 100) + 's';
+  return compactNumber(value) + 'c';
+}
