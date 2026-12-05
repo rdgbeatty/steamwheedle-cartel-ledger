@@ -19,7 +19,7 @@ const entry = pathToFileURL(join(artifact, 'public/app.mjs'));
 class Element {
   constructor(tag = 'div') {
     this.tagName = tag; this.children = []; this.attributes = {}; this.listeners = {}; this.value = ''; this.hidden = false;
-    this.dataset = {}; this.className = ''; this.checked = false;
+    this.dataset = {}; this.style = {}; this.className = ''; this.checked = false;
     this.classList = { toggle: (name, active) => { const values = new Set(this.className.split(' ').filter(Boolean)); active ? values.add(name) : values.delete(name); this.className = [...values].join(' '); } };
   }
   set textContent(value) { this.children = []; this.text = String(value); }
@@ -40,7 +40,7 @@ class Element {
   showModal() { this.open = true; }
   close() { this.open = false; }
   async trigger(type = 'click', properties = {}) {
-    const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...properties };
+    const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...properties };
     await this.listeners[type]?.(event);
     return event;
   }
@@ -59,6 +59,7 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture } = {}, run
   elements['volume-markets'].value = 'both';
   elements['min-volume'].value = '1000'; elements['min-unit-profit'].value = '0'; elements['min-profit-volume'].value = '1'; elements['alliance-cheaper'].checked = true;
   elements['history-depth-house'].value = '110';
+  Object.assign(elements['history-cycle-period'], { min: '1', max: '168' });
   const buttons = [...html.matchAll(/data-sort="([^"]+)"/g)].map((match) => {
     const key = match[1];
     const th = new Element('th'), button = new Element('button'); button.dataset.sort = key; th.append(button); return button;
@@ -578,6 +579,7 @@ test('Pages book depth loads on demand, compares observed books and reuses valid
     assert.deepEqual(elements['history-depth-values'].children[0].children.map((cell) => cell.textContent), ['4s', '—', '15', '—']);
     assert.equal(bookCalls().length, 1);
     elements['history-depth-house'].value = '110';
+  Object.assign(elements['history-cycle-period'], { min: '1', max: '168' });
     await elements['history-depth-house'].trigger('change');
     await inspect(today + 1);
     await elements['history-depth-compare'].trigger();
@@ -590,5 +592,99 @@ test('Pages book depth loads on demand, compares observed books and reuses valid
     await elements['history-depth-prev'].trigger();
     assert.equal(bookCalls().at(-1).options.headers['If-None-Match'], '"books"');
     assert.equal(elements['history-depth-table'].hidden, false);
+  });
+});
+
+test('Cycle Finder folds progressively loaded days, opens the exact ladder, and loads the holdout only after locking', async () => {
+  const HOUR = 3_600_000;
+  const start = 498840, split = start + 5 * 24, end = start + 7 * 24 - 1;
+  const date = (hour) => new Date(hour * HOUR).toISOString().slice(0, 10);
+  const initialSnapshot = marketSnapshotFixture();
+  const row = initialSnapshot.rows[0];
+  const bookFixture = (path) => {
+    const query = new URL(path).searchParams;
+    assert.equal(query.get('items'), String(row.id));
+    const day = query.get('date'), from = Date.parse(day) / HOUR;
+    const observations = [];
+    for (let hour = from; hour < from + 24; hour++) {
+      const elapsed = hour - start;
+      if (elapsed === 26) continue;
+      const levels = elapsed === 27 ? [] : elapsed === 28 ? [[297, 12]]
+        : elapsed === 9 ? [[297, 12], [1000, 20]]
+          : [[elapsed % 30 === 10 && elapsed !== 70 && elapsed !== 160 ? 7390 : 297, 20]];
+      observations.push({ hour, house: 110, source: hour * HOUR + 26 * 60_000, books: levels.length ? [[row.id, levels]] : [] });
+      observations.push({ hour, house: 113, source: hour * HOUR, books: [[row.id, [[500, 30]]]] });
+    }
+    return Response.json({ version: 1, date: day, from, to: from + 23, selection: { items: [row.id] }, observations });
+  };
+  const historyFixture = () => Response.json({ points: [] });
+  await withUI({ initialSnapshot, historyFixture, bookFixture }, async ({ elements, calls, setClock }) => {
+    setClock(end * HOUR);
+    const get = (id) => elements['history-cycle-' + id];
+    const bookCalls = () => calls.filter(({ path }) => path.includes('/api/commodity-books?'));
+    const cellAt = (at) => get('heat-body').children.flatMap((row) => row.children.slice(1))
+      .map((cell) => cell.firstChild).find((button) => Number(button?.dataset.cycleHour) === at);
+
+    await elements['browser-tab'].trigger();
+    await elements['browser-rows'].children.find((tr) => tr.textContent.includes(row.name)).children[0].children[0].trigger();
+    await elements['history-depth-tab'].trigger('keydown', { key: 'ArrowRight' });
+    assert.equal(get('tab').attributes['aria-selected'], 'true');
+    assert.equal(bookCalls().length, 0);
+    get('reserve').checked = true;
+    await get('reserve').trigger('change');
+    assert.equal(get('holdout-date').value, date(split));
+    await get('setup').trigger('submit');
+    assert.equal(bookCalls().length, 5);
+    assert.equal(get('heat-body').children.length, 5);
+
+    get('period').value = '30';
+    await get('period').trigger('input');
+    assert.equal(get('heat-body').children.length, 4);
+    assert.match(cellAt(start + 10).title, /Hour 10.*73s 90c/);
+    assert.match(cellAt(start + 40).title, /Hour 10.*73s 90c/);
+    assert.match(cellAt(start + 70).title, /Hour 10.*2s 97c/);
+    assert.match(cellAt(start + 26).title, /No observation/);
+    assert.match(cellAt(start + 27).title, /Empty buyout book/);
+    assert.match(cellAt(start + 28).title, /12 listed units.*No ask for 20 units/);
+    get('phase').value = '10';
+    await get('phase').trigger('input');
+    assert.match(get('phase-summary').textContent, /Median 73s 90c.*4 of 4 cycles/);
+    await get('half').trigger();
+    assert.equal(get('period').value, '15');
+    await get('double').trigger();
+    assert.equal(get('period').value, '30');
+    assert.equal(bookCalls().length, 5);
+
+    get('metric').value = 'stock';
+    await get('metric').trigger('change');
+    assert.match(cellAt(start + 9).title, /12 units below 10s/);
+    get('basis').value = 'cheapest';
+    await get('basis').trigger('change');
+    assert.match(cellAt(start + 28).title, /2s 97c/);
+    get('basis').value = 'quantity';
+    await get('basis').trigger('change');
+    get('house').value = '113';
+    await get('house').trigger('change');
+    assert.match(cellAt(start + 10).title, /5s per unit/);
+    get('house').value = '110';
+    await get('house').trigger('change');
+    await get('heat-body').trigger('click', { target: cellAt(start + 10) });
+    assert.equal(elements['history-depth-tab'].attributes['aria-selected'], 'true');
+    assert.equal(elements['history-depth-date'].value, date(start));
+    assert.equal(elements['history-depth-hour'].value, String(start + 10));
+    assert.match(elements['history-depth-values'].textContent, /73s 90c/);
+    assert.equal(bookCalls().length, 5);
+
+    await get('tab').trigger();
+    get('phase-first').value = '10';
+    get('phase-last').value = '12';
+    await get('test').trigger('submit');
+    assert.equal(bookCalls().length, 7);
+    assert.equal(get('period').disabled, true);
+    assert.equal(get('house').disabled, true);
+    assert.match(get('test-summary').textContent, /30h period.*Hours 10–12.*25s/);
+    assert.match(get('result-summary').textContent, /Of 1 later cycle.*1 reached.*1 had incomplete coverage/);
+    assert.match(get('complete-results').textContent, /inside at 10h/);
+    assert.match(get('incomplete-results').textContent, /12 outside the window/);
   });
 });

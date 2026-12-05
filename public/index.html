@@ -186,6 +186,7 @@
       <div id="history-tabs" class="view-tabs history-tabs" role="tablist" aria-label="Market history view" hidden>
         <button type="button" id="history-price-tab" role="tab" aria-selected="true" aria-controls="history-price-panel">Price history</button>
         <button type="button" id="history-depth-tab" role="tab" aria-selected="false" aria-controls="history-depth-panel" tabindex="-1">Book depth</button>
+        <button type="button" id="history-cycle-tab" role="tab" aria-selected="false" aria-controls="history-cycle-panel" tabindex="-1">Cycle Finder</button>
       </div>
       <div id="history-price-panel" role="tabpanel" aria-labelledby="history-price-tab">
         <div class="history-controls">
@@ -251,6 +252,104 @@
               <tbody id="history-depth-values"></tbody>
             </table>
           </div>
+        </div>
+      </div>
+      <div id="history-cycle-panel" class="cycle-panel" role="tabpanel" aria-labelledby="history-cycle-tab" hidden>
+        <form id="history-cycle-setup" class="cycle-setup">
+          <div class="cycle-controls">
+            <label>From (UTC) <input id="history-cycle-start" type="date" required></label>
+            <label>To (UTC) <input id="history-cycle-end" type="date" required></label>
+            <label class="checkbox"><input id="history-cycle-reserve" type="checkbox"> Test on later dates</label>
+            <label id="history-cycle-holdout-setup" hidden>Reserve from (UTC) <input id="history-cycle-holdout-date" type="date"></label>
+            <button id="history-cycle-load" type="submit" class="primary">Load history</button>
+            <button id="history-cycle-new-test" type="button" hidden>Start a new test</button>
+          </div>
+        </form>
+        <div class="cycle-load-status">
+          <p id="history-cycle-status" class="fine" role="status"></p>
+          <button id="history-cycle-retry" type="button" hidden>Retry unavailable dates</button>
+        </div>
+        <div id="history-cycle-views" hidden>
+          <div class="cycle-controls cycle-series">
+            <label>House
+              <select id="history-cycle-house"><option value="110">Alliance</option><option value="113">Horde</option><option value="116">Neutral</option></select>
+            </label>
+            <label>Price measure
+              <select id="history-cycle-basis"><option value="quantity">Ask at target quantity</option><option value="cheapest">Cheapest ask</option></select>
+            </label>
+            <label>Target quantity <input id="history-cycle-quantity" type="number" min="1" step="1" value="20"></label>
+          </div>
+          <div class="cycle-period">
+            <label for="history-cycle-period">What if this repeats every <output id="history-cycle-period-value" for="history-cycle-period">24 hours</output>?</label>
+            <div class="cycle-scrub">
+              <button id="history-cycle-half" type="button" aria-label="Use half the period, rounded to the nearest hour">½ period</button>
+              <input id="history-cycle-period" type="range" min="1" max="168" step="1" value="24">
+              <button id="history-cycle-double" type="button" aria-label="Use double the period">2× period</button>
+            </div>
+          </div>
+          <div id="history-cycle-test-setup" class="cycle-test" hidden>
+            <h3>Test on later dates</h3>
+            <p class="fine" id="history-cycle-test-help">Set an inclusive phase window and a unit ask threshold using the earlier dates. A window with a higher start hour wraps through hour 0. Revealing the reserved dates locks the house, ask measure, period, starting hour, window and threshold.</p>
+            <form id="history-cycle-test" class="cycle-controls" aria-describedby="history-cycle-test-help">
+              <label>Window start (hours) <input id="history-cycle-phase-first" type="number" min="0" step="1" value="0" required></label>
+              <label>Window end (hours) <input id="history-cycle-phase-last" type="number" min="0" step="1" value="5" required></label>
+              <label>Unit ask threshold (silver) <input id="history-cycle-threshold" type="number" min="0.01" step="0.01" value="25" required></label>
+              <button id="history-cycle-reveal" type="submit">Lock and reveal later dates</button>
+            </form>
+            <div id="history-cycle-results" hidden>
+              <p id="history-cycle-test-summary" class="fine"></p>
+              <p id="history-cycle-result-summary" class="fine" role="status"></p>
+              <div id="history-cycle-result-details">
+                <details id="history-cycle-complete-group"><summary>Complete cycles</summary><ul id="history-cycle-complete-results"></ul></details>
+                <details id="history-cycle-incomplete-group"><summary>Incomplete cycles</summary><ul id="history-cycle-incomplete-results"></ul></details>
+              </div>
+            </div>
+          </div>
+          <div class="cycle-plots">
+            <section aria-labelledby="history-cycle-timeline-heading">
+              <h3 id="history-cycle-timeline-heading">Original timeline <small>UTC</small></h3>
+              <canvas id="history-cycle-timeline" class="cycle-chart" role="img" aria-label="Hourly ask and trial-period boundaries. Blue shading marks revealed later dates."></canvas>
+              <div class="cycle-scrub">
+                <label for="history-cycle-hour">Inspect hour</label>
+                <input id="history-cycle-hour" type="range" step="1">
+                <button id="history-cycle-open-depth" type="button">Open Book depth</button>
+              </div>
+              <p id="history-cycle-hour-summary" class="fine"></p>
+            </section>
+            <section aria-labelledby="history-cycle-folded-heading">
+              <h3 id="history-cycle-folded-heading">Folded price curves</h3>
+              <canvas id="history-cycle-folded" class="cycle-chart" role="img" aria-label="Hourly asks by cycle phase, with a gold median line and a coverage bar at each phase. With dates reserved, this uses the earlier dates."></canvas>
+              <div class="cycle-scrub">
+                <label for="history-cycle-phase">Inspect phase</label>
+                <input id="history-cycle-phase" type="range" min="0" step="1" value="0">
+              </div>
+              <p id="history-cycle-phase-summary" class="fine"></p>
+            </section>
+          </div>
+          <section class="cycle-heatmap" aria-labelledby="history-cycle-heatmap-heading">
+            <h3 id="history-cycle-heatmap-heading">Cycle heatmap</h3>
+            <div class="cycle-controls">
+              <label>Color by
+                <select id="history-cycle-metric"><option value="price">Unit ask</option><option value="stock">Affordable stock</option></select>
+              </label>
+              <label>Stock below (silver per unit) <input id="history-cycle-stock-limit" type="number" min="0.01" step="0.01" value="10"></label>
+            </div>
+            <div class="cycle-legend fine">
+              <span><i class="cycle-scale" aria-hidden="true"></i> <span id="history-cycle-scale"></span></span>
+              <span><i class="cycle-missing" aria-hidden="true"></i> No observation</span>
+              <span><i class="cycle-empty" aria-hidden="true"></i> Empty book</span>
+              <span><i class="cycle-thin" aria-hidden="true"></i> Below target quantity (ask view)</span>
+              <span><i class="cycle-outside" aria-hidden="true"></i> Outside selected hours</span>
+            </div>
+            <div class="cycle-table-wrap">
+              <table aria-label="Cycle heatmap by start date and hours into the period" aria-describedby="history-cycle-cell-help">
+                <thead id="history-cycle-heat-head"></thead>
+                <tbody id="history-cycle-heat-body"></tbody>
+              </table>
+            </div>
+            <p id="history-cycle-cell-help" class="fine">Select an observed cell to open Book depth. Use arrow keys to move between cells.</p>
+            <p id="history-cycle-cell-summary" class="fine"></p>
+          </section>
         </div>
       </div>
     </dialog>

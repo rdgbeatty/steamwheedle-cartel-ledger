@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { priceSegments } from '../public/market-history.mjs';
-import { createBookDayCache } from '../public/book-depth.mjs';
+import { createBookDayCache } from '../public/book-days.mjs';
 
 test('price lines use observed endpoints, with dashed spans across any missing prices', () => {
   const points = [
@@ -47,4 +47,5 @@ test('depth cache keeps a complete day on invalid refresh and replaces it on a v
   assert.deepEqual(validators, [undefined, '"a"', '"a"']);
   clock = (day + 90 * 24) * HOUR;
   assert.equal(cache.peek(item, day), undefined);
+  assert.equal(corrected.get(110).has(day), false);
 });

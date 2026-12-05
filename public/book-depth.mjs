@@ -1,78 +1,11 @@
 import { compactPriceLabel, unitPriceLabel } from './format.mjs';
-import { US_PVP } from '../shared/market.mjs';
+import { bookCutoff, currentHour, dateHour, DAY_HOURS, expireBookMarkets, firstHour, HOUR, isoDate } from './book-days.mjs';
 
-const HOUR = 3_600_000;
-const DAY_HOURS = 24;
-const RETENTION_HOURS = 90 * DAY_HOURS;
-const CACHE_MS = 5 * 60_000;
-const CACHE_DAYS = 18;
-const HOUSES = Object.values(US_PVP.houses);
-const currentHour = () => Math.floor(Date.now() / HOUR);
-const firstHour = (hour) => Math.floor(hour / DAY_HOURS) * DAY_HOURS;
-const isoDate = (hour) => new Date(hour * HOUR).toISOString().slice(0, 10);
 const quantity = new Intl.NumberFormat();
 const change = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' });
 const timestamp = new Intl.DateTimeFormat(undefined, {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC', timeZoneName: 'short'
 });
-
-function decodeBookDay(payload, item, day) {
-  if (payload?.version !== 1 || payload.date !== isoDate(day) || !Number.isSafeInteger(payload.from) ||
-      !Number.isSafeInteger(payload.to) || payload.from < day || payload.to >= day + DAY_HOURS || payload.from > payload.to ||
-      !Array.isArray(payload.selection?.items) || !payload.selection.items.includes(item) || !Array.isArray(payload.observations)) {
-    throw Error('Invalid book depth response');
-  }
-  const markets = new Map(HOUSES.map((house) => [house, new Map()]));
-  for (const { house, hour, source, books } of payload.observations) {
-    const points = markets.get(house);
-    if (!points || !Number.isSafeInteger(hour) || hour < payload.from || hour > payload.to ||
-        !Number.isSafeInteger(source) || Math.floor(source / HOUR) !== hour || points.has(hour) || !Array.isArray(books)) {
-      throw Error('Invalid book depth observation');
-    }
-    const levels = books.find(([id]) => id === item)?.[1] ?? [];
-    if (!Array.isArray(levels) || levels.some(([price, units], index) =>
-      !Number.isFinite(price) || price <= 0 || (index > 0 && price <= levels[index - 1][0]) ||
-      !Number.isSafeInteger(units) || units <= 0)) throw Error('Invalid book depth ladder');
-    points.set(hour, { hour, source, levels });
-  }
-  return markets;
-}
-
-export function createBookDayCache(origin, fetchResponse = fetch, now = Date.now) {
-  const days = new Map();
-  const key = (item, day) => item + '/' + day;
-  function cached(item, day) {
-    const cutoff = Math.floor(now() / HOUR) - RETENTION_HOURS + 1;
-    for (const [id, entry] of days) {
-      if (entry.from < cutoff) days.delete(id);
-    }
-    return days.get(key(item, day));
-  }
-  return {
-    peek(item, day) { return cached(item, day)?.markets; },
-    async load(item, day, signal) {
-      const cacheKey = key(item, day), previous = cached(item, day);
-      if (previous && now() - previous.checked < CACHE_MS) return previous.markets;
-      const params = new URLSearchParams({ date: isoDate(day), items: item });
-      const headers = previous?.etag ? { 'If-None-Match': previous.etag } : undefined;
-      const response = await fetchResponse(origin + '/api/commodity-books?' + params, { headers, signal });
-      let entry;
-      if (response.status === 304 && previous) {
-        entry = previous;
-      } else {
-        if (!response.ok) throw Error('Book depth unavailable');
-        const payload = await response.json();
-        entry = { markets: decodeBookDay(payload, item, day), etag: response.headers.get('etag'), from: payload.from };
-      }
-      signal.throwIfAborted();
-      entry.checked = now();
-      days.delete(cacheKey);
-      days.set(cacheKey, entry);
-      if (days.size > CACHE_DAYS) days.delete(days.keys().next().value);
-      return entry.markets;
-    }
-  };
-}
 
 function previousBook(points, hour, cutoff) {
   let previous;
@@ -169,8 +102,7 @@ function drawDepth(canvas, { min, span, peak, columns }, from, selected) {
   return { left, right, dx };
 }
 
-export function bookDepthDialog(origin, get) {
-  const cache = createBookDayCache(origin);
+export function bookDepthDialog(cache, get) {
   const date = get('depth-date'), house = get('depth-house'), canvas = get('depth-chart'), slider = get('depth-hour');
   const panel = get('depth-panel'), priorButton = get('depth-compare');
   let item, state, plot;
@@ -181,7 +113,7 @@ export function bookDepthDialog(origin, get) {
     const points = data?.get(market) ?? new Map();
     const point = points.get(selected);
     const previous = previousBook(points, selected, from) ??
-      previousBook(comparison?.data?.get(market), selected, currentHour() - RETENTION_HOURS + 1);
+      previousBook(comparison?.data?.get(market), selected, bookCutoff());
     const hourText = timestamp.format(selected * HOUR);
     slider.value = String(selected);
     slider.setAttribute('aria-valuetext', hourText);
@@ -203,7 +135,7 @@ export function bookDepthDialog(origin, get) {
         : 'No earlier observation on this UTC day.';
     const empty = point && !point.levels.length ? 'No buyout listings.' : '';
     get('depth-selection').textContent = [observed, empty, reference].filter(Boolean).join(' ');
-    priorButton.hidden = !point || Boolean(previous || comparison?.data) || day <= firstHour(currentHour() - RETENTION_HOURS + 1);
+    priorButton.hidden = !point || Boolean(previous || comparison?.data) || day <= firstHour(bookCutoff());
     priorButton.disabled = Boolean(comparison?.loading);
     const rows = point ? ladderChanges(point.levels, previous?.levels) : [];
     get('depth-table').hidden = !rows.length;
@@ -229,13 +161,13 @@ export function bookDepthDialog(origin, get) {
   }
 
   function bounds() {
-    const now = currentHour(), cutoff = now - RETENTION_HOURS + 1;
+    const now = currentHour(), cutoff = bookCutoff(now);
     date.min = isoDate(firstHour(cutoff));
     date.max = isoDate(firstHour(now));
     return { now, cutoff };
   }
 
-  async function selectDay(day, keepHour = false) {
+  async function selectDay(day, { hour, books } = {}) {
     const { now, cutoff } = bounds();
     if (!Number.isSafeInteger(day) || day < firstHour(cutoff) || day > firstHour(now)) {
       date.value = isoDate(state.day);
@@ -243,9 +175,10 @@ export function bookDepthDialog(origin, get) {
     }
     state?.controller.abort();
     const from = Math.max(day, cutoff), to = Math.min(day + DAY_HOURS - 1, now);
-    const data = cache.peek(item, day), prior = cache.peek(item, day - DAY_HOURS);
+    const data = books ?? cache.peek(item, day), prior = cache.peek(item, day - DAY_HOURS);
     const run = {
-      day, from, to, data, selected: keepHour ? Math.max(from, Math.min(to, state.selected)) : to, loading: true, failed: false,
+      day, from, to, data, selected: hour === undefined ? to : Math.max(from, Math.min(to, hour)),
+      loading: !books, failed: false,
       controller: new AbortController(), comparison: prior ? { data: prior } : null
     };
     state = run;
@@ -256,9 +189,10 @@ export function bookDepthDialog(origin, get) {
     get('depth-prev').disabled = day <= firstHour(cutoff);
     get('depth-next').disabled = day >= firstHour(now);
     render();
+    if (books) return;
     try {
       run.data = await cache.load(item, day, run.controller.signal);
-      if (!keepHour && run.selected === to) {
+      if (hour === undefined && run.selected === to) {
         run.selected = previousBook(run.data.get(Number(house.value)), to + 1, from)?.hour ?? to;
       }
     } catch {
@@ -290,10 +224,10 @@ export function bookDepthDialog(origin, get) {
     render();
   }
 
-  date.addEventListener('change', () => selectDay(Date.parse(date.value + 'T00:00:00Z') / HOUR));
+  date.addEventListener('change', () => selectDay(dateHour(date.value)));
   get('depth-prev').addEventListener('click', () => selectDay(state.day - DAY_HOURS));
   get('depth-next').addEventListener('click', () => selectDay(state.day + DAY_HOURS));
-  get('depth-retry').addEventListener('click', () => selectDay(state.day, true));
+  get('depth-retry').addEventListener('click', () => selectDay(state.day, { hour: state.selected }));
   priorButton.addEventListener('click', comparePreviousDay);
   house.addEventListener('change', render);
   slider.addEventListener('input', () => inspectHour(Number(slider.value)));
@@ -310,6 +244,29 @@ export function bookDepthDialog(origin, get) {
   }).observe(canvas);
 
   return {
+    inspect(id, market, hour, books) {
+      item = id;
+      house.value = String(market);
+      return selectDay(firstHour(hour), { hour, books });
+    },
+    expire(cutoff) {
+      if (!state) return;
+      expireBookMarkets(state.data, cutoff);
+      expireBookMarkets(state.comparison?.data, cutoff);
+      if (state.from >= cutoff) return;
+      if (state.to < cutoff) {
+        state.controller.abort();
+        state = null;
+        if (!panel.hidden) return selectDay(firstHour(cutoff));
+      } else {
+        state.from = cutoff;
+        state.selected = Math.max(cutoff, state.selected);
+        slider.min = String(cutoff);
+        get('depth-prev').disabled = true;
+        bounds();
+        render();
+      }
+    },
     show(id) {
       item = id;
       if (!state) return selectDay(firstHour(currentHour()));

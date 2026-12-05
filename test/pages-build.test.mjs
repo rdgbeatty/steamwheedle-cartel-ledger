@@ -21,7 +21,8 @@ test('Pages publishes the market interface and its browser assets', async (t) =>
   for (const file of files) {
     assert.deepEqual(await readFile(join(artifact, file)), await readFile(new URL(file, source)));
   }
-  for (const file of ['public/market-history.mjs', 'public/book-depth.mjs']) {
+  for (const file of ['public/market-history.mjs', 'public/book-depth.mjs', 'public/book-days.mjs',
+    'public/cycle-finder.mjs', 'public/cycle-fold.mjs', 'public/cycle-charts.mjs']) {
     assert.deepEqual(await readFile(join(artifact, file)), await readFile(new URL(file, source)));
   }
   assert.equal(hosted, template);

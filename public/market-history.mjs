@@ -2,6 +2,8 @@ import { HISTORY_BATCH_HOURS, US_PVP } from '../shared/market.mjs';
 import { compactPriceLabel, unitPriceLabel } from './format.mjs';
 import { closeOnBackdropClick } from './dialog.mjs';
 import { bookDepthDialog } from './book-depth.mjs';
+import { bookCutoff, createBookDayCache } from './book-days.mjs';
+import { cycleFinder } from './cycle-finder.mjs';
 
 const HOUR_MS = 3_600_000;
 const MARKETS = [
@@ -103,18 +105,26 @@ function prepareSeries(chunks) {
 export function historyDialog(origin) {
   const get = (id) => document.getElementById('history-' + id);
   const dialog = get('dialog'), canvas = get('chart'), slider = get('hour'), range = get('range');
-  const depth = bookDepthDialog(origin, get);
-  const tabs = [get('price-tab'), get('depth-tab')];
+  const cache = createBookDayCache(origin);
+  const depth = bookDepthDialog(cache, get);
+  const cycle = cycleFinder(cache, get, (item, house, hour, books) => {
+    selectTab('depth', () => depth.inspect(item, house, hour, books));
+    get('depth-tab').focus();
+  });
+  const names = ['price', 'depth', 'cycle'];
+  const tabs = names.map((name) => get(name + '-tab'));
   let opening, run, plot;
 
-  function selectTab(index) {
+  function selectTab(name, inspectDepth) {
+    expire();
     for (const [tabIndex, tab] of tabs.entries()) {
-      tab.setAttribute('aria-selected', String(tabIndex === index));
-      tab.tabIndex = tabIndex === index ? 0 : -1;
+      const active = names[tabIndex] === name;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      get(names[tabIndex] + '-panel').hidden = !active;
     }
-    get('price-panel').hidden = index === 1;
-    get('depth-panel').hidden = index === 0;
-    if (index === 1) return depth.show(opening.row.id);
+    if (name === 'depth') return inspectDepth ? inspectDepth() : depth.show(opening.row.id);
+    if (name === 'cycle') return cycle.show(opening.row.id);
     if (run && !canvas.hidden) plot = drawChart(canvas, run);
   }
 
@@ -213,13 +223,15 @@ export function historyDialog(origin) {
   }
 
   for (const [index, tab] of tabs.entries()) {
-    tab.addEventListener('click', () => selectTab(index));
+    tab.addEventListener('click', () => selectTab(names[index]));
     tab.addEventListener('keydown', (event) => {
-      const target = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+      const target = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1
+      }[event.key];
       if (target === undefined) return;
       event.preventDefault();
       tabs[target].focus();
-      selectTab(target);
+      selectTab(names[target]);
     });
   }
   range.addEventListener('change', selectRange);
@@ -240,6 +252,7 @@ export function historyDialog(origin) {
     run?.controller.abort();
     run = null;
     depth.close();
+    cycle.close();
     if (!opening) return;
     const { trigger, section } = opening;
     const replacement = trigger.isConnected === false && Array.from(section?.querySelectorAll('.item-name') ?? [])
@@ -248,14 +261,35 @@ export function historyDialog(origin) {
     opening = null;
   });
 
+  function expire() {
+    const cutoff = bookCutoff();
+    cache.expire();
+    depth.expire(cutoff);
+    cycle.expire(cutoff);
+  }
+
+  function scheduleExpiry() {
+    const timer = setTimeout(() => {
+      expire();
+      scheduleExpiry();
+    }, HOUR_MS - Date.now() % HOUR_MS);
+    timer.unref?.();
+  }
+
+  scheduleExpiry();
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.visibilityState === 'visible') expire();
+  });
+
   return (row, trigger) => {
     depth.close();
+    cycle.close();
     opening = { row, trigger, section: trigger.closest('section') };
     const hasDepth = !row.variant;
     get('title').textContent = row.name + (hasDepth ? ' · Market history' : ' · Price history');
     get('item').textContent = '#' + row.id + (row.variant ? ' · Item variant' : '');
     get('tabs').hidden = !hasDepth;
-    selectTab(0);
+    selectTab('price');
     range.value = '1';
     if (!dialog.open) dialog.showModal();
     return selectRange();
