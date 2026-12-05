@@ -7,11 +7,8 @@ th:first-child, td:first-child { min-width: 165px; }
 .weighted-cell { background: #1a292a; }
 .weighted-value { color: var(--gold); font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .score-unit { color: var(--muted); font-size: 11px; }
-.house-lock { display: flex; flex-direction: column; gap: 9px; border: 1px solid var(--line); border-radius: 5px; padding: 12px; }
-.house-lock span { color: var(--muted); font-size: 11px; }
-.house-lock strong { font-size: 24px; font-weight: 500; color: var(--gold); }
 
-/* The market occupies the page; setup and secondary detail are folded away. */
+/* The market occupies the page; secondary details are folded away. */
 main { max-width: none; padding: 18px 24px 20px; }
 .app-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; }
 .app-title, .header-actions { display: flex; align-items: center; gap: 16px; }
@@ -28,7 +25,6 @@ main { max-width: none; padding: 18px 24px 20px; }
 .collection-status.is-stale > summary strong { color: var(--gold); }
 .collection-actions { justify-content: flex-end; }
 .collection-actions button { min-height: 34px; padding: 7px 12px; }
-.collection-actions .primary span { margin-left: 6px; }
 .stale-badge { font-size: 10px; color: var(--gold); border: 1px solid #63563b; border-radius: 3px; padding: 3px 6px; margin-left: 10px; white-space: nowrap; }
 .collection-body { padding: 0 0 4px 15px; }
 .collection-body > p { margin: 0 0 6px; }
@@ -88,20 +84,10 @@ button.resale-sort span, button.browser-sort span { opacity: .5; margin-left: 6p
 #resale-min-volume { width: 130px; }
 #resale-volume-hint { margin: 0 0 10px; }
 .metadata-missing { display: block; color: var(--muted); font-size: 10px; margin-top: 5px; }
-.neutral-check { margin-top: 16px; }
-.neutral-check-body { padding: 16px 20px; border-top: 1px solid var(--line); }
-.neutral-book { margin-top: 16px; border: 1px solid var(--line); border-radius: 5px; padding: 0 12px 12px; }
-.neutral-book > summary { cursor: pointer; padding: 12px 0; color: var(--gold); }
-.neutral-book table { min-width: 650px; }
-.neutral-book th { padding: 12px; }
-.neutral-book .ask-match { background: #35432e; }
-.neutral-book .ask-match td:first-child::after { content: ' ← match'; color: var(--green); font-size: 11px; }
 td { padding-block: 12px; }
 .data-notes { margin-top: 12px; font-size: 11px; color: var(--muted); }
 .data-notes > summary { cursor: pointer; padding: 4px 0; }
 .data-notes .table-note { margin-top: 10px; }
-#setup-view { margin-top: 14px; }
-#setup-view .setup { margin-bottom: 0; }
 footer { margin-top: 18px; padding-top: 12px; }
 @media (max-width: 950px) {
   main { padding: 14px 16px; }

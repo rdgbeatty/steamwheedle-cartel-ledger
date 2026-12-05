@@ -113,7 +113,7 @@ export class BlizzardClient {
   async accessToken(signal) {
     if (this.token && this.token.expiresAt > this.now() + 60_000) return this.token.value;
     const { clientId, clientSecret } = this.credentials;
-    if (!clientId || !clientSecret) throw new ApiError('Enter your Blizzard developer client ID and secret in Local setup.');
+    if (!clientId || !clientSecret) throw new ApiError('Blizzard developer client ID and secret are required.');
     const { data } = await this.request(TOKEN, {
       method: 'POST',
       headers: {

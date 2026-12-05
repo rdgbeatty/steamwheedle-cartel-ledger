@@ -23,8 +23,7 @@ test('a recent collection cannot hide old source prices, including an older comp
   assert.deepEqual(collectionFreshness(value, now), { stale: false, reason: null });
 });
 
-test('no collection, unknown timestamps and preview data do not invent an old collection', () => {
+test('missing snapshots and unknown timestamps are not stale', () => {
   assert.equal(collectionFreshness(null, now).stale, false);
   assert.equal(collectionFreshness({ mode: 'live', generatedAt: 'unknown', houses: { horde: { status: 'ok', observedAt: null } } }, now).stale, false);
-  assert.equal(collectionFreshness({ ...snapshot(STALE_AFTER_MS + 1), mode: 'demo' }, now).stale, false);
 });

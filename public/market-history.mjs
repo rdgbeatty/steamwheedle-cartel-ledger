@@ -103,7 +103,7 @@ function prepareSeries(chunks) {
 export function historyDialog(origin) {
   const get = (id) => document.getElementById('history-' + id);
   const dialog = get('dialog'), canvas = get('chart'), slider = get('hour'), range = get('range');
-  const depth = origin ? bookDepthDialog(origin, get) : null;
+  const depth = bookDepthDialog(origin, get);
   const tabs = [get('price-tab'), get('depth-tab')];
   let opening, run, plot;
 
@@ -212,17 +212,15 @@ export function historyDialog(origin) {
     if (hour !== run.selectedHour) inspect(hour);
   }
 
-  if (depth) {
-    for (const [index, tab] of tabs.entries()) {
-      tab.addEventListener('click', () => selectTab(index));
-      tab.addEventListener('keydown', (event) => {
-        const target = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
-        if (target === undefined) return;
-        event.preventDefault();
-        tabs[target].focus();
-        selectTab(target);
-      });
-    }
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener('click', () => selectTab(index));
+    tab.addEventListener('keydown', (event) => {
+      const target = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      tabs[target].focus();
+      selectTab(target);
+    });
   }
   range.addEventListener('change', selectRange);
   slider.addEventListener('input', () => selectHour(Number(slider.value)));
@@ -241,7 +239,7 @@ export function historyDialog(origin) {
     if (dialog.open) return;
     run?.controller.abort();
     run = null;
-    depth?.close();
+    depth.close();
     if (!opening) return;
     const { trigger, section } = opening;
     const replacement = trigger.isConnected === false && Array.from(section?.querySelectorAll('.item-name') ?? [])
@@ -251,9 +249,9 @@ export function historyDialog(origin) {
   });
 
   return (row, trigger) => {
-    depth?.close();
+    depth.close();
     opening = { row, trigger, section: trigger.closest('section') };
-    const hasDepth = Boolean(depth && !row.variant);
+    const hasDepth = !row.variant;
     get('title').textContent = row.name + (hasDepth ? ' · Market history' : ' · Price history');
     get('item').textContent = '#' + row.id + (row.variant ? ' · Item variant' : '');
     get('tabs').hidden = !hasDepth;

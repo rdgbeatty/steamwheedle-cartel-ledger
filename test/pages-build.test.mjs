@@ -7,15 +7,15 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-test('Pages loads the same browser entry files as localhost', async (t) => {
+test('Pages publishes the market interface and its browser assets', async (t) => {
   const artifact = await mkdtemp(join(tmpdir(), 'ledger-pages-'));
   t.after(() => rm(artifact, { recursive: true, force: true }));
   const source = new URL('../', import.meta.url);
   await promisify(execFile)(process.execPath, [fileURLToPath(new URL('tools/build-pages.mjs', source)), artifact]);
-  const local = await readFile(new URL('public/index.html', source), 'utf8');
+  const template = await readFile(new URL('public/index.html', source), 'utf8');
   const hosted = await readFile(join(artifact, 'index.html'), 'utf8');
   const entryFiles = (html) => Array.from(html.matchAll(/(?:href|src)="(\.\/[^"]+\.(?:css|mjs))"/g), ([, file]) => file);
-  const files = entryFiles(local);
+  const files = entryFiles(template);
   assert.ok(files.includes('./public/market-table.css'));
   assert.deepEqual(entryFiles(hosted), files);
   for (const file of files) {
@@ -24,5 +24,9 @@ test('Pages loads the same browser entry files as localhost', async (t) => {
   for (const file of ['public/market-history.mjs', 'public/book-depth.mjs']) {
     assert.deepEqual(await readFile(join(artifact, file)), await readFile(new URL(file, source)));
   }
-  assert.doesNotMatch(hosted, /id="credentials-form"/);
+  assert.equal(hosted, template);
+  assert.match(hosted, /id="collect"[^>]*>Refresh<\/button>/);
+  assert.match(hosted, /href="https:\/\/[^"]+\/privacy"/);
+  assert.doesNotMatch(hosted, /id="(?:credentials-form|setup-tab|load-liquidity)"/);
+  assert.equal(await readFile(join(artifact, '.nojekyll'), 'utf8'), '');
 });

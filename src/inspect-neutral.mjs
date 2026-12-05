@@ -13,7 +13,7 @@ function coins(value) {
 
 try {
   const credentials = await readCredentials(fileURLToPath(new URL('../.wow-local/', import.meta.url)));
-  if (!credentials.clientId || !credentials.clientSecret) throw new Error('Save Blizzard credentials in Local setup first, or set both Blizzard environment variables.');
+  if (!credentials.clientId || !credentials.clientSecret) throw new Error('Set BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET or provide both in .wow-local/private/credentials.json.');
   const budget = new RequestBudget({ file: fileURLToPath(new URL('../.wow-local/request-budget.json', import.meta.url)) });
   const report = await inspectNeutralBooks(new BlizzardClient(credentials, { budget }), { progress: (message) => process.stderr.write(`${message}\n`) });
   if (report.expiresAt <= Date.now()) throw new Error('Blizzard returned observations beyond the 30-day retention limit.');

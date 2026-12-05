@@ -1,7 +1,7 @@
 import { US_PVP } from '../shared/market.mjs';
 import { ALL_ITEMS_SCOPE } from '../shared/items.mjs';
 
-export function demoSnapshot() {
+export function marketSnapshotFixture() {
   const at = new Date().toISOString();
   const items = [
     [2770, 'Copper Ore', 'Ores', 125, 180, 90, 1850],
@@ -17,13 +17,10 @@ export function demoSnapshot() {
     [118, 'Minor Healing Potion', 'Consumable', 500, 550, 600, 1200],
     [4560, 'Fine Scimitar', 'Weapon', 25000, 27000, 28000, 35],
   ];
-  return { version: 1, mode: 'demo', game: 'forever', region: 'us', ruleset: 1, market: US_PVP, mappingVerified: false,
+  return { version: 1, mode: 'live', publicVersion: 1, game: 'forever', region: 'us', ruleset: 1, market: US_PVP, mappingVerified: false,
     generatedAt: at, retainedAt: at, neutralDepthVersion: 1,
-    catalog: { scope: ALL_ITEMS_SCOPE, count: items.length, generatedAt: at, coverage: 'Twelve illustrative items across several categories. This is not a full catalog.' },
-    warnings: ['Sample prices and quantities are invented. No Blizzard request was made.'],
-    liquidity: { source: 'Sample estimates (invented)', kind: 'estimated-sales-per-day', game: 'forever', region: 'us', ruleset: 'pvp',
-      markets: Object.fromEntries(['alliance', 'horde'].map((faction) => [faction, { status: 'ok', market: `forever.pvp.${faction}.us`, observedAt: at,
-        expiresAt: Date.parse(at) + 3_600_000, items: { 2770: faction === 'alliance' ? 1800 : 1500, 2447: faction === 'alliance' ? 1400 : 1200 } }])) },
+    catalog: { scope: ALL_ITEMS_SCOPE, count: items.length, generatedAt: at, coverage: 'Synthetic item catalog.' },
+    warnings: [],
     houses: Object.fromEntries(['alliance', 'horde', 'neutral'].map((faction, index) => [faction, { id: 110 + index * 3, status: 'ok', observedAt: at, documents: [] }])),
     rows: items.map(([id, name, category, alliance, horde, neutral, units]) => ({ id, name, category, key: `${id}:`, variant: '',
       quotes: Object.fromEntries(Object.entries({ alliance, horde, neutral }).map(([faction, price]) => [faction, {

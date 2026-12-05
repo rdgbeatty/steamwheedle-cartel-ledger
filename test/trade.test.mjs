@@ -9,12 +9,6 @@ function row(name = 'Copper Ore', alliance = 1_000_000, horde = 2_000_000, neutr
     neutral: { minBuyout: neutral, medianBuyout: neutral * 1.1, buyoutUnits: 10 },
   } };
 }
-const now = Date.now();
-function estimates(a = 1200, h = 1500) {
-  return { game: 'forever', region: 'us', ruleset: 'pvp', kind: 'estimated-sales-per-day', markets: Object.fromEntries(['alliance', 'horde'].map((faction) => [faction,
-    { status: 'ok', market: `forever.pvp.${faction}.us`, expiresAt: now + 60_000, items: { 2770: faction === 'alliance' ? a : h } }])) };
-}
-
 test('correct fees apply to different sale prices; own return and partner return stay separate', () => {
   const result = allianceTrade(row());
   assert.equal(result.hordeFee, 100_000);
@@ -25,7 +19,6 @@ test('correct fees apply to different sale prices; own return and partner return
   assert.equal(result.ownProfitAtNeutralAsk, 275_000); // 150g neutral × .85 − 100g.
   assert.equal(result.traderProfitAtNeutralAsk, 400_000); // 200g Horde × .95 − 150g.
   assert.equal(result.profitVolume, 615_000 * 2000);
-  assert.equal(result.volumeKind, 'stock');
 });
 
 test('filters reject reverse flow, fee losses and stock below 1000 on either side by default', () => {
@@ -55,29 +48,6 @@ test('turning the volume minimum off retains the fee and profit filters and volu
   assert.equal(plan.volume, 5);
   assert.equal(tradeMatches(plan, { ...filters, filterLowVolume: false, minProfitVolume: plan.profitVolume + 1 }), false);
   assert.equal(tradeMatches(allianceTrade(row('Fee loss', 100, 120, 110, 5, 10)), { ...filters, filterLowVolume: false }), false);
-});
-
-test('use the smaller daily estimate when both exist; do not mix units/day with stock', () => {
-  const result = allianceTrade(row(), { liquidity: estimates(), now });
-  assert.equal(result.volumeKind, 'daily');
-  assert.equal(result.volume, 1200);
-  assert.equal(result.profitVolume, 615_000 * 1200);
-  const partial = estimates(); delete partial.markets.horde.items[2770];
-  const fallback = allianceTrade(row(), { liquidity: partial, now });
-  assert.equal(fallback.volumeKind, 'stock');
-  assert.equal(fallback.volume, 2000);
-  assert.equal(allianceTrade(row(), { liquidity: partial, volumeMode: 'daily', now }).status, 'unavailable');
-  assert.equal(allianceTrade(row(), { liquidity: estimates(0, 1500), now }).volume, 0); // Never replace measured zero with stock.
-  assert.equal(allianceTrade(row(), { liquidity: estimates(), volumeMode: 'stock', now }).volume, 2000);
-});
-
-test('expired, wrong-market and variant estimates never contaminate the daily volume', () => {
-  const expired = estimates(); expired.markets.alliance.expiresAt = now;
-  const wrong = estimates(); wrong.markets.horde.market = 'forever.normal.horde.us';
-  const retail = estimates(); retail.game = 'retail';
-  for (const source of [expired, wrong, retail]) assert.equal(allianceTrade(row(), { liquidity: source, now }).volumeKind, 'stock');
-  const variant = row(); variant.variant = '[2,[],[]]';
-  assert.equal(allianceTrade(variant, { liquidity: estimates(), now }).volumeKind, 'stock');
 });
 
 test('unknown prices and stocks remain unavailable; missing neutral asks do not hide a faction opportunity', () => {

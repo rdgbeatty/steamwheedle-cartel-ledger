@@ -14,12 +14,11 @@
     <header class="app-header">
       <div class="app-title"><h1>Steamwheedle Cartel Ledger</h1><span class="scope">Forever · US PvP</span></div>
       <div class="header-actions">
-        <span id="mode" class="badge">AWAITING SETUP</span>
+        <span id="mode" class="badge">CONNECTING</span>
         <nav class="view-tabs" role="tablist" aria-label="Tool views">
           <button id="market-tab" role="tab" aria-selected="false" aria-controls="market-view" tabindex="-1">Alliance → Neutral</button>
           <button id="resale-tab" role="tab" aria-selected="true" aria-controls="resale-view">Neutral → Alliance</button>
           <button id="browser-tab" role="tab" aria-selected="false" aria-controls="browser-view" tabindex="-1">Data browser</button>
-          <button id="setup-tab" role="tab" aria-selected="false" aria-controls="setup-view" tabindex="-1" data-local-only>Local setup</button>
         </nav>
       </div>
     </header>
@@ -27,20 +26,18 @@
 
       <div id="collection-toolbar" class="collection-toolbar">
         <details id="collection-status" class="collection-status">
-          <summary id="collection-summary"><span id="collection-label">Last collection</span> <strong id="collection-time">No collection yet</strong><span id="collection-stale" class="stale-badge" hidden>Over 4h old</span></summary>
+          <summary id="collection-summary"><span>Last collection</span> <strong id="collection-time">No collection yet</strong><span id="collection-stale" class="stale-badge" hidden>Over 4h old</span></summary>
           <div class="collection-body">
             <p id="collection-detail" class="fine">No live prices collected</p>
-            <p id="last-api-check" class="fine"></p>
-            <p id="request-budget" class="fine"></p>
             <div id="house-times" class="house-times"></div>
             <div class="collection-counts">
               <span><strong id="item-count">—</strong> items · <span id="catalog-detail">All item categories</span></span>
-              <span><strong id="house-count">—</strong> houses · <span id="house-detail">Alliance · Horde · Neutral</span></span>
+              <span><strong id="house-count">—</strong> houses · <span>Alliance · Horde · Neutral</span></span>
             </div>
-            <p id="progress" class="progress" role="status" aria-live="polite">Connecting to the local collector…</p>
+            <p id="progress" class="progress" role="status" aria-live="polite">Loading the latest market snapshot…</p>
           </div>
         </details>
-        <div class="actions collection-actions"><button id="collect" class="primary" disabled>Collect now <span aria-hidden="true">↻</span></button><button id="cancel" hidden>Cancel</button><button id="show-live" hidden>Show latest live</button></div>
+        <div class="actions collection-actions"><button id="collect" class="primary" disabled>Refresh</button></div>
       </div>
 
     <section id="market-view" role="tabpanel" aria-labelledby="market-tab" hidden>
@@ -55,13 +52,12 @@
             <summary>Trade filters <span id="trade-filter-summary" class="fine"></span></summary>
             <div class="trade-filter-body">
               <label class="checkbox"><input id="alliance-cheaper" type="checkbox" checked> Alliance price below Horde</label>
-              <label data-local-only>Volume source<select id="volume-mode"><option value="auto">Daily estimates, else stock proxy</option><option value="daily">Daily estimates only</option><option value="stock">Listed-stock proxy only</option></select></label>
               <label>Minimum units per market<input id="min-volume" type="number" min="0" step="1" value="1000"></label>
               <label>Apply volume minimum to<select id="volume-markets"><option value="both">Both Alliance and Horde</option><option value="either">Either faction market</option></select></label>
               <label>Minimum profit / unit (g)<input id="min-unit-profit" type="number" min="0" step="0.0001" value="0"></label>
               <label>Minimum profit × volume (g)<input id="min-profit-volume" type="number" min="0" step="0.01" value="1"></label>
               <button id="reset-trade-filters" type="button">Reset defaults</button>
-              <p class="fine">Both fees are included. Profit is an upper bound before the other trader's earnings. <span data-local-only>Daily estimates use units/day. </span>Stock measures currently listed units and serves as an activity proxy.</p>
+              <p class="fine">Both fees are included. Profit is an upper bound before the other trader's earnings. Stock measures currently listed units and serves as an activity proxy.</p>
             </div>
           </details>
           <span id="row-count" class="fine"></span>
@@ -84,7 +80,7 @@
             </tr></thead>
             <tbody id="rows"></tbody>
           </table>
-          <div id="empty" class="empty"><span class="empty-mark" aria-hidden="true">◇</span><h3>Your first market snapshot starts here.</h3><p>Open Local setup to connect Blizzard, or preview the table with clearly labeled sample prices.</p></div>
+          <div id="empty" class="empty"><span class="empty-mark" aria-hidden="true">◇</span><h3>Waiting for a market snapshot.</h3><p>Use Refresh to check for published data.</p></div>
         </div>
         <nav class="pagination" aria-label="Alliance to neutral results"><button id="market-prev">← Previous</button><span id="market-page" class="fine" aria-live="polite"></span><button id="market-next">Next →</button></nav>
       </section>
@@ -156,9 +152,7 @@
           <ul id="warnings" class="warnings" hidden></ul>
           <div id="market-metrics" class="table-note" hidden><p><strong>Profit × volume</strong> = (Horde ask × 0.95 × 0.85 − Alliance cost) × the smaller faction volume. This is a maximum opportunity score: the neutral price is set to the Horde buyer's break-even price, leaving them zero profit. Click ⓘ for both fees and both traders' profits at the actual neutral minimum. Your desired minimum profit is a filter on this net spread; it is never added to profit. Full Alliance stock is not all available at its minimum ask. Neutral liquidity, deposits, relisting and price changes are excluded; this score is not a buy quantity or expected realized profit.</p>
           <p><strong>Margin</strong> is the maximum profit per unit after both fees divided by the gross neutral sale price at the trade ceiling.</p>
-          <p><strong>Filter low volume</strong> starts enabled, requiring 1,000 units on both faction markets. Change the threshold and both/either matching in Trade filters. Unchecking it removes the volume minimum while retaining the profit filters and score multiplier. The score uses the smaller faction volume. Listed stock measures supply. <span data-local-only>Where both daily estimates exist, the default uses estimated units/day. Daily-only mode excludes missing coverage and measured zero stays zero. </span>Each score shows its basis.</p>
-          <p id="liquidity-status" class="fine" data-local-only></p><div class="actions" data-local-only><button id="load-liquidity" type="button">Refresh sales estimates</button></div>
-          <p data-local-only><a href="https://ahledger.com/developers" target="_blank" rel="noopener noreferrer">Sales estimates from AHledger ↗</a> · <a href="https://ahledger.com/glossary" target="_blank" rel="noopener noreferrer">Scan-based methodology ↗</a>. Estimates may confuse cancellations with sales and may be unavailable. Only Forever US PvP Alliance/Horde are used.</p></div>
+          <p><strong>Filter low volume</strong> starts enabled, requiring 1,000 units on both faction markets. Change the threshold and both/either matching in Trade filters. Unchecking it removes the volume minimum while retaining the profit filters and score multiplier. The score uses the smaller faction volume. Listed stock measures supply. Each score shows its basis.</p></div>
           <p id="resale-metrics" class="table-note"><strong>Expected profit</strong> = Σ (Alliance minimum ask × quantity × 0.95 − neutral purchase cost), for profitable neutral price levels only. Click ⓘ to inspect quantities, costs, the 5% deduction and totals. Profit is shown in gold with 3 significant figures (k = thousand, M = million, B = billion, T = trillion); sorting uses full values. The model assumes every purchased unit sells at the current Alliance minimum. It excludes deposits, relisting costs and price changes. The fee is modeled as exactly 5%, without rounding each sale's fee. Stock measures listed supply, not completed sales.</p>
           <p id="browser-metrics" class="table-note" hidden>Prices are buyouts per item. Weighted medians use buyout quantities. Stock and offer counts describe listed supply; bid-only offers are counted separately and excluded from buyout prices and stock. Uncheck “Only listed items” to include catalog items with no current listings. Unavailable means a market could not be read; Not listed means it was read successfully with no buyout. Missing item metadata appears as Item #ID / Unknown.</p>
           <p id="catalog-coverage" class="fine"></p>
@@ -261,48 +255,7 @@
       </div>
     </dialog>
 
-    <!-- local setup -->
-    <section id="setup-view" role="tabpanel" aria-labelledby="setup-tab" hidden>
-    <details id="setup" class="setup">
-      <summary>Local setup <span class="summary-hint">Credentials & US PvP feeds</span></summary>
-      <div class="setup-body">
-        <section>
-          <h2>Connect Blizzard</h2>
-          <p>Create a client in the <a href="https://develop.battle.net/access/clients" target="_blank" rel="noopener noreferrer">Blizzard developer portal ↗</a>, then enter its ID and secret here. Use an application name such as <strong>Steamwheedle Cartel Ledger (local)</strong>. If registration requires a redirect URL, use <code id="callback-url"></code>.</p>
-          <p>The collector obtains an OAuth application token. No character login or Battle.net password is needed. Credentials stay in this tool's local state; the secret is never returned to the page.</p>
-          <form id="credentials-form">
-            <label>Client ID<input id="client-id" name="clientId" autocomplete="off" spellcheck="false" required placeholder="From your developer application"></label>
-            <label>Client secret<input id="client-secret" name="clientSecret" type="password" autocomplete="new-password" placeholder="Enter secret; leave blank to keep saved secret"></label>
-            <div class="actions"><button id="save" class="primary" type="submit">Save & collect</button><button id="forget" type="button">Forget saved credentials</button></div>
-          </form>
-          <p id="credential-status" class="fine"></p>
-          <div class="actions"><button id="preview">Preview sample table</button></div>
-        </section>
-        <section>
-          <div class="section-header"><h2>US PvP · locked</h2><button id="discover" disabled>Check feeds</button></div>
-          <p>Collection is fixed to these US PvP houses. Their IDs are corroborated by community market services; discovery checks that Blizzard still advertises each expected faction and ID.</p>
-          <div class="house-selectors">
-            <div class="house-lock"><span>Alliance</span><strong id="house-alliance">110</strong></div>
-            <div class="house-lock"><span>Horde</span><strong id="house-horde">113</strong></div>
-            <div class="house-lock"><span>Neutral / goblin</span><strong id="house-neutral">116</strong></div>
-          </div>
-          <label class="checkbox"><input type="checkbox" id="refresh-catalog"> Refresh the full item catalog on the next collection</label>
-          <p class="fine">The API lists the same houses through multiple ruleset URLs. The fixed house IDs establish the market. <a href="https://hyjal.cc/auctions/us/pvp/alliance/item/8153/wildvine" target="_blank" rel="noopener noreferrer">Market mapping reference ↗</a></p>
-        </section>
-      </div>
-    </details>
-    <details id="neutral-check" class="setup neutral-check">
-      <summary>Verify neutral auction houses <span class="summary-hint">Full Stranglekelp buyout books</span></summary>
-      <div class="neutral-check-body">
-        <div class="actions"><button id="inspect-neutral" class="primary" disabled>Load Stranglekelp in all neutral houses</button><label>Highlight unit ask (copper)<input id="neutral-match" type="number" min="1" step="1" value="280"></label><button id="cancel-inspect" hidden>Cancel</button></div>
-        <p id="neutral-progress" class="fine" role="status" aria-live="polite">Compare in-game listings with every US Forever neutral house, without changing the trading selection.</p>
-        <p class="fine">Ruleset labels are community evidence. Match several prices and stack sizes after the API publishes an update; one matching price alone does not confirm a house. Unit prices and whole-stack buyouts are shown separately. Identical offers are grouped; no asks are truncated. Failed feeds remain marked incomplete.</p>
-        <div id="neutral-books"></div>
-      </div>
-    </details>
-    </section>
-    <!-- end local setup -->
-    <footer><span>Data from Blizzard Entertainment · Independent tool</span><span>Forever only · Latest snapshot · No automatic trading</span></footer>
+    <footer><span>Data from Blizzard Entertainment · Independent tool</span><span>Forever only · Latest snapshot · No automatic trading</span><a href="https://gathering-ledger.gathering-ledger.workers.dev/privacy">Privacy</a></footer>
   </main>
 </body>
 </html>

@@ -1,5 +1,4 @@
-// The local server and Pages build serve the same browser files.
-const files = [
+export const siteAssets = [
   'public/app.mjs',
   'public/format.mjs',
   'public/collection.mjs',
@@ -16,5 +15,3 @@ const files = [
   'shared/spread-persistence.mjs',
   'shared/items.mjs'
 ];
-
-export const siteAssets = new Map([['/', 'public/index.html'], ...files.map((file) => ['/' + file, file])]);
