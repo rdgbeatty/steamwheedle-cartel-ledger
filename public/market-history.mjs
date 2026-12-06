@@ -199,7 +199,7 @@ export function historyDialog(origin) {
     }
     const failures = run.chunks.filter((chunk) => chunk.state === 'failed').length;
     const pending = run.chunks.some((chunk) => chunk.state === 'loading');
-    run.focusCeiling = !pending && scale.value === 'focused' ? priceFocusCeiling(run.series) : Infinity;
+    run.focusCeiling = !pending && scale.checked ? priceFocusCeiling(run.series) : Infinity;
     const offScale = run.series.reduce((count, { points }) =>
       count + Array.from(points.values()).filter(({ price }) => price !== null && price > run.focusCeiling).length, 0);
     get('price-scale-note').hidden = !offScale;

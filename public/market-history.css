@@ -6,6 +6,7 @@
 .history-controls, .history-actions, .history-hour { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 .history-controls { margin-top: 12px; justify-content: space-between; }
 .history-controls label { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.history-controls .checkbox { min-height: 38px; }
 #history-range { width: auto; min-width: 96px; }
 #history-legend, #history-status, #history-price-scale-note { margin: 4px 0; }
 .history-dash { display: inline-block; width: 20px; border-top: 2px dashed var(--muted); margin-right: 4px; vertical-align: middle; }
