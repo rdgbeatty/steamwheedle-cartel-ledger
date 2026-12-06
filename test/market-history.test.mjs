@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { priceSegments } from '../public/market-history.mjs';
+import { priceFocusCeiling, priceSegments } from '../public/market-history.mjs';
 import { createBookDayCache } from '../public/book-days.mjs';
+import { heatmap } from '../public/book-depth.mjs';
 
 test('price lines use observed endpoints, with dashed spans across any missing prices', () => {
   const points = [
@@ -17,6 +18,31 @@ test('price lines use observed endpoints, with dashed spans across any missing p
     { start: points[3], end: points[4], interpolated: false }
   ]);
   assert.deepEqual(priceSegments(points.slice(0, 3)), []);
+});
+
+test('the focus ceiling handles consecutive extremes and accounts for a normally pricier house', () => {
+  const series = (prices) => ({ points: new Map(prices.map((price, hour) => [hour, { hour, price }])) });
+  const cheaper = series(Array(100).fill(500));
+  const pricier = series(Array(96).fill(1_500).concat([40_000, 40_000, 20_000, 18_989]));
+  assert.equal(priceFocusCeiling([cheaper, pricier]), 3_000);
+  assert.equal(priceFocusCeiling([series([200, null, 400])]), Infinity);
+});
+
+test('heatmap counts expensive units separately and preserves empty and unobserved hours', () => {
+  const points = new Map([
+    [1, { levels: [[100, 95], [1_000, 4]] }],
+    [2, { levels: [[20_000, 1]] }],
+    [3, { levels: [] }],
+    [5, { levels: [[50_000, 500]] }]
+  ]);
+  const focused = heatmap(points, 1, 4, .95);
+  assert.equal(focused.ceiling, 100);
+  assert.equal(focused.hasOverflow, true);
+  assert.equal(focused.peak, 95);
+  assert.deepEqual(focused.columns.map((column) => column?.overflow), [4, 1, 0, undefined]);
+  assert.equal(heatmap(points, 1, 4, .99).ceiling, 1_000);
+  assert.equal(heatmap(points, 1, 4).hasOverflow, false);
+  assert.deepEqual(points.get(2).levels, [[20_000, 1]]);
 });
 
 test('depth cache keeps a complete day on invalid refresh and replaces it on a valid correction', async () => {

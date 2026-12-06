@@ -7,7 +7,7 @@
 .history-controls { margin-top: 12px; justify-content: space-between; }
 .history-controls label { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 #history-range { width: auto; min-width: 96px; }
-#history-legend, #history-status { margin: 4px 0; }
+#history-legend, #history-status, #history-price-scale-note { margin: 4px 0; }
 .history-dash { display: inline-block; width: 20px; border-top: 2px dashed var(--muted); margin-right: 4px; vertical-align: middle; }
 #history-chart, #history-depth-chart { display: block; width: 100%; height: clamp(205px, 37vh, 315px); background: #111719; border-radius: 5px; cursor: crosshair; }
 .history-hour { margin-top: 9px; }

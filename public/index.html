@@ -193,12 +193,16 @@
           <label for="history-range">Range
             <select id="history-range"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
           </label>
+          <label for="history-price-scale">Price scale
+            <select id="history-price-scale"><option value="focused">Focused</option><option value="full">Full range</option></select>
+          </label>
           <p id="history-legend" class="fine"><span class="history-dash" aria-hidden="true"></span> Dashed lines interpolate between observed prices.</p>
         </div>
         <p id="history-status" class="fine" role="status"></p>
         <div class="history-plot">
-          <canvas id="history-chart" role="img" aria-label="Hourly minimum buyout by auction house" aria-describedby="history-legend" hidden></canvas>
+          <canvas id="history-chart" role="img" aria-label="Hourly minimum buyout by auction house" aria-describedby="history-legend history-price-scale-note" hidden></canvas>
         </div>
+        <p id="history-price-scale-note" class="fine" role="status" hidden></p>
         <div id="history-inspector" hidden>
           <div class="history-hour">
             <label for="history-hour">Inspect hour</label>
@@ -222,6 +226,9 @@
           <label for="history-depth-house">House
             <select id="history-depth-house"><option value="110">Alliance</option><option value="113">Horde</option><option value="116">Neutral</option></select>
           </label>
+          <label for="history-depth-scale">Price bands
+            <select id="history-depth-scale"><option value="95">95% of listed units</option><option value="99">99% of listed units</option><option value="all">All price levels</option></select>
+          </label>
           <div class="depth-date-controls">
             <button type="button" id="history-depth-prev" aria-label="Previous UTC day">‹</button>
             <label for="history-depth-date">UTC date <input type="date" id="history-depth-date"></label>
@@ -236,6 +243,7 @@
             <span>Log price scale</span>
             <span><i class="depth-scale" aria-hidden="true"></i> Fewer to more units</span>
             <span><i class="depth-gap" aria-hidden="true"></i> No observation</span>
+            <span id="history-depth-overflow-legend" hidden></span>
           </div>
           <div class="history-hour">
             <label for="history-depth-hour">Inspect hour</label>

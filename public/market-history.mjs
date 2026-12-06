@@ -27,7 +27,21 @@ export function priceSegments(points) {
   return segments;
 }
 
-function drawChart(canvas, { from, to, series, selectedHour }) {
+export function priceFocusCeiling(series) {
+  let baseline = 0;
+  for (const { points } of series) {
+    const prices = Array.from(points.values(), ({ price }) => price)
+      .filter((price) => price !== null).sort((a, b) => a - b);
+    if (prices.length < 12) continue;
+    const rank = (prices.length - 1) * 0.9;
+    const below = Math.floor(rank);
+    const percentile = prices[below] + (prices[Math.ceil(rank)] - prices[below]) * (rank - below);
+    baseline = Math.max(baseline, percentile);
+  }
+  return baseline ? 2 * baseline : Infinity;
+}
+
+function drawChart(canvas, { from, to, series, selectedHour, focusCeiling }) {
   const ctx = canvas.getContext?.('2d');
   if (!ctx) return;
   const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -42,7 +56,7 @@ function drawChart(canvas, { from, to, series, selectedHour }) {
   const x = (hour) => left + (hour - from) / (to - from) * (right - left);
   let min = Infinity, max = 0;
   for (const { points } of series) for (const { price } of points.values()) {
-    if (price === null) continue;
+    if (price === null || price > focusCeiling) continue;
     min = Math.min(min, price);
     max = Math.max(max, price);
   }
@@ -69,7 +83,7 @@ function drawChart(canvas, { from, to, series, selectedHour }) {
       ctx.lineWidth = interpolate ? 1.5 : 2;
       ctx.beginPath();
       for (const { start, end, interpolated } of segments) {
-        if (interpolated !== interpolate) continue;
+        if (interpolated !== interpolate || start.price > focusCeiling || end.price > focusCeiling) continue;
         ctx.moveTo(x(start.hour), y(start.price));
         ctx.lineTo(x(end.hour), y(end.price));
       }
@@ -77,7 +91,17 @@ function drawChart(canvas, { from, to, series, selectedHour }) {
     }
     ctx.beginPath();
     for (const { price, hour } of points.values()) {
-      if (price !== null) ctx.rect(x(hour) - 1.5, y(price) - 1.5, 3, 3);
+      if (price === null) continue;
+      const at = x(hour);
+      if (price <= focusCeiling) {
+        ctx.rect(at - 1.5, y(price) - 1.5, 3, 3);
+      } else {
+        const size = hour === selectedHour ? 5 : 3;
+        ctx.moveTo(at, top - size);
+        ctx.lineTo(at + size, top + size);
+        ctx.lineTo(at - size, top + size);
+        ctx.closePath();
+      }
     }
     ctx.fill();
   }
@@ -105,6 +129,7 @@ function prepareSeries(chunks) {
 export function historyDialog(origin) {
   const get = (id) => document.getElementById('history-' + id);
   const dialog = get('dialog'), canvas = get('chart'), slider = get('hour'), range = get('range');
+  const scale = get('price-scale');
   const cache = createBookDayCache(origin);
   const depth = bookDepthDialog(cache, get);
   const cycle = cycleFinder(cache, get, (item, house, hour, books) => {
@@ -145,10 +170,13 @@ export function historyDialog(origin) {
       heading.append(swatch, document.createTextNode(market));
       row.append(heading);
       const point = points.get(hour);
+      const price = point?.price;
+      const priceText = price == null ? 'No buyout listings'
+        : unitPriceLabel(price) + (price > run.focusCeiling ? ' (above chart)' : '');
       const state = chunk.state === 'failed' ? 'Couldn’t load'
         : chunk.state === 'loading' ? 'Loading…' : 'No observation';
       for (const value of [
-        point ? (point.price === null ? 'No buyout listings' : unitPriceLabel(point.price)) : state,
+        point ? priceText : state,
         point ? stockFormat.format(point.stock) : '—',
         points.size + ' / ' + (run.to - run.from + 1)
       ]) {
@@ -171,6 +199,12 @@ export function historyDialog(origin) {
     }
     const failures = run.chunks.filter((chunk) => chunk.state === 'failed').length;
     const pending = run.chunks.some((chunk) => chunk.state === 'loading');
+    run.focusCeiling = !pending && scale.value === 'focused' ? priceFocusCeiling(run.series) : Infinity;
+    const offScale = run.series.reduce((count, { points }) =>
+      count + Array.from(points.values()).filter(({ price }) => price !== null && price > run.focusCeiling).length, 0);
+    get('price-scale-note').hidden = !offScale;
+    get('price-scale-note').textContent = offScale
+      ? offScale + (offScale === 1 ? ' price' : ' prices') + ' above the chart (▲).' : '';
     get('retry').hidden = failures === 0 || pending;
     get('status').textContent = pending ? 'Loading price history…'
       : failures ? 'Some hours couldn’t load. You can retry those requests.'
@@ -235,6 +269,7 @@ export function historyDialog(origin) {
     });
   }
   range.addEventListener('change', selectRange);
+  scale.addEventListener('change', () => { if (run) render(); });
   slider.addEventListener('input', () => selectHour(Number(slider.value)));
   canvas.addEventListener('pointerdown', (event) => {
     if (!run || !plot) return;
