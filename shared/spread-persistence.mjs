@@ -4,7 +4,9 @@ import { ALLIANCE_SALE_FEE } from './resale.mjs';
 const HOUR = 3_600_000;
 const PREFIX = '{"snapshot":{"spreadPersistence":\n';
 const PREFIX_LIMIT = 512 * 1024;
-export const MAX_SPREAD_HOURS = 7 * 24;
+const MAX_SPREAD_HOURS = 7 * 24;
+const MAX_MISSING_HOURS = 2;
+export const SPREAD_PERSISTENCE_VERSION = 2;
 export const SPREAD_ROUTES = {
   market: ['alliance', 'horde'],
   resale: ['neutral', 'alliance'],
@@ -25,8 +27,35 @@ export function hasPositiveSpread(route, buy, sell) {
   return profit > Number.EPSILON * Math.max(buy, sell) * 8;
 }
 
+export function advanceSpreadRoute(prior, sources) {
+  const hour = Math.floor(sources[0] / HOUR);
+  const priorHour = Math.floor(prior?.sources?.[0] / HOUR);
+  const sameHour = priorHour === hour;
+  let earlierHours = [], previous = {};
+  if (sameHour || (priorHour < hour && hour - priorHour <= MAX_MISSING_HOURS + 1)) {
+    // Version 1 counted only consecutive hours, so its paired hours can be reconstructed.
+    const priorHours = prior.hours ?? Array.from({ length: prior.observations ?? 0 }, (_, index) =>
+      priorHour - prior.observations + 1 + index);
+    earlierHours = sameHour ? priorHours.slice(0, -1) : priorHours;
+    earlierHours = earlierHours.filter((observedHour) => observedHour > hour - MAX_SPREAD_HOURS);
+    if (earlierHours.length) {
+      previous = sameHour ? prior.previous :
+        Object.fromEntries(Object.entries(prior.counts).map(([key, [count]]) => [key, count]));
+    }
+  }
+  const hours = [...earlierHours, hour];
+  return { sources, hours, observations: hours.length, previous, counts: {} };
+}
+
+export function spreadCoverage(state, observations = state.observations) {
+  const span = state.hours ? state.hours.at(-1) - state.hours.at(-observations) + 1 : observations;
+  return { span, missing: span - observations };
+}
+
+const supportsPersistence = (version) => version === 1 || version === SPREAD_PERSISTENCE_VERSION;
+
 export function currentSpread(persistence, houses, route, basis, now = Date.now()) {
-  if (basis !== 'minBuyout' || persistence?.version !== 1) return null;
+  if (basis !== 'minBuyout' || !supportsPersistence(persistence?.version)) return null;
   const state = persistence.routes?.[route];
   const sources = spreadSources(houses, route);
   if (!sources || !Number.isSafeInteger(state?.observations) ||
@@ -66,7 +95,7 @@ export async function readSpreadPrefix(stream) {
       const end = body.indexOf('\n', PREFIX.length);
       if (end >= 0) {
         const result = JSON.parse(body.slice(PREFIX.length, end));
-        return result?.version === 1 ? result : null;
+        return supportsPersistence(result?.version) ? result : null;
       }
     }
     return null;

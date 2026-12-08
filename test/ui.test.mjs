@@ -47,7 +47,7 @@ class Element {
 }
 
 let uiRun = 0;
-async function withUI({ initialSnapshot, historyFixture, bookFixture } = {}, run) {
+async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture } = {}, run) {
   const original = Object.fromEntries(['document', 'fetch', 'setInterval'].map((key) => [key, globalThis[key]]));
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
@@ -71,14 +71,16 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture } = {}, run
     const th = new Element('th'), button = new Element('button'); button.dataset.browserSort = match[1]; th.append(button); return button;
   });
   const calls = [], intervals = [];
-  globalThis.document = { getElementById: (id) => elements[id], createElement: (tag) => new Element(tag), createDocumentFragment: () => new Element('#fragment'), createTextNode: (text) => { const node = new Element('text'); node.textContent = text; return node; }, querySelectorAll: (selector) => selector === '.sort' ? buttons : selector === '.resale-sort' ? resaleButtons : selector === '.browser-sort' ? browserButtons : [] };
+  const documentEvents = new Element();
+  globalThis.document = { hidden: false, addEventListener: documentEvents.addEventListener.bind(documentEvents), getElementById: (id) => elements[id], createElement: (tag) => new Element(tag), createDocumentFragment: () => new Element('#fragment'), createTextNode: (text) => { const node = new Element('text'); node.textContent = text; return node; }, querySelectorAll: (selector) => selector === '.sort' ? buttons : selector === '.resale-sort' ? resaleButtons : selector === '.browser-sort' ? browserButtons : [] };
   globalThis.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return 0; };
   globalThis.fetch = async (path, options) => {
     calls.push({ path, options });
     if (historyFixture && new URL(path).pathname === '/api/history') return historyFixture(path, options);
     if (bookFixture && new URL(path).pathname === '/api/commodity-books') return bookFixture(path, options);
     assert.equal(path, MARKET_ORIGIN + '/api/snapshot');
-    return { ok: true, json: async () => ({ snapshot: liveSnapshot }) };
+    return snapshotFixture ? snapshotFixture() :
+      { ok: true, headers: new Headers(), json: async () => ({ snapshot: liveSnapshot }) };
   };
   try {
     await import(`${entry}?smoke=${++uiRun}`);
@@ -91,7 +93,7 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture } = {}, run
         if (categories.includes(input.dataset.category)) { input.checked = true; await input.trigger('change'); }
       }
     };
-    await run({ elements, buttons, resaleButtons, browserButtons, chooseCategories, calls, intervals, now: clock, setClock: (value) => { clock = value; },
+    await run({ elements, buttons, resaleButtons, browserButtons, chooseCategories, calls, intervals, documentEvents, now: clock, setClock: (value) => { clock = value; },
       refreshSnapshot: async (value) => { liveSnapshot = value; await elements['collect'].trigger(); } });
   } finally {
     Date.now = originalNow;
@@ -138,18 +140,71 @@ test('trade views filter matching consecutive hourly spreads without requests or
     elements['market-spread-hours'].value = '24';
     await elements['market-spread-hours'].trigger('input');
     assert.equal(elements.rows.children.length, 0);
-    assert.match(elements['market-spread-status'].textContent, /2 consecutive paired hourly snapshots.*requires 24/);
+    assert.match(elements['market-spread-status'].textContent, /2 paired hourly snapshots.*requires 24/);
     elements['price-basis'].value = 'medianBuyout';
     await elements['price-basis'].trigger('input');
     assert.equal(elements['market-spread-hours'].disabled, true);
     assert.equal(elements['market-spread-hours'].value, '0');
     assert.doesNotMatch(elements.rows.textContent, /hourly observation/);
     await elements['resale-tab'].trigger();
+    document.hidden = true;
     setClock(now + 5 * 3_600_000);
     await intervals.find(({ ms }) => ms === 60_000).fn();
     assert.equal(elements['resale-rows'].children.length, 0);
     assert.match(elements['resale-spread-status'].textContent, /history is unavailable/);
     assert.equal(calls.length, 1);
+  });
+});
+
+test('visible tabs check cached snapshots and display missing spread hours when a new version arrives', async () => {
+  const initial = spreadSnapshot();
+  const updated = structuredClone(initial);
+  const route = updated.spreadPersistence.routes.resale;
+  const hour = Math.floor(route.sources[0] / 3_600_000);
+  updated.spreadPersistence.version = 2;
+  route.hours = [hour - 2, hour];
+  let tag = '"initial"', live = initial, decoded = 0, fail = false;
+  const snapshotFixture = () => {
+    if (fail) return new Response(null, { status: 503 });
+    return { ok: true, headers: new Headers({ etag: tag }), json: async () => {
+      decoded++;
+      return { snapshot: live };
+    } };
+  };
+
+  await withUI({ snapshotFixture }, async ({ elements, intervals, documentEvents, calls, now, setClock }) => {
+    const tick = intervals.find(({ ms }) => ms === 60_000).fn;
+    elements['resale-spread-hours'].value = '2';
+    await elements['resale-spread-hours'].trigger('input');
+    setClock(now + 4 * 60_000);
+    await tick();
+    assert.equal(calls.length, 1);
+    document.hidden = true;
+    setClock(now + 5 * 60_000);
+    await tick();
+    assert.equal(calls.length, 1);
+    document.hidden = false;
+    await documentEvents.trigger('visibilitychange');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].options.cache, 'no-cache');
+    assert.equal(decoded, 1);
+
+    tag = '"new"';
+    live = updated;
+    elements['profit-dialog'].open = true;
+    setClock(now + 10 * 60_000);
+    await tick();
+    assert.equal(calls.length, 2);
+    assert.equal(elements['profit-dialog'].open, true);
+    elements['profit-dialog'].close();
+    await tick();
+    assert.equal(decoded, 2);
+    assert.match(elements['resale-rows'].textContent, /Copper Ore.*2 hourly observations across 3 hours · 1 missing/);
+    fail = true;
+    setClock(now + 15 * 60_000);
+    await tick();
+    assert.equal(elements.error.hidden, true);
+    assert.match(elements['resale-rows'].textContent, /1 missing/);
   });
 });
 

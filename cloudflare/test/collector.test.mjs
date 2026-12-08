@@ -61,12 +61,14 @@ test('Workers replay streams books, commits history and preserves the last good 
     bundle: true, format: 'esm', platform: 'browser', external: ['node:*', 'cloudflare:*'], write: false
   });
   const ingest = randomBytes(32).toString('hex');
-  const firstHour = Math.floor((Date.now() - 8 * HOUR) / HOUR) * HOUR;
+  const firstHour = Math.floor((Date.now() - 24 * HOUR) / HOUR) * HOUR;
   let source = firstHour + 120_000;
   const spreadItem = 1_000_001, spreadKey = spreadItem + ':';
   const commodity = 1_000_002;
   const totals = { 110: Number(process.env.REPLAY_AUCTIONS ?? 20_000), 113: 6_000, 116: 2_500 };
   let invalidate = false, conditional = 0, tokens = 0;
+  let throttle = false;
+  let allianceETag = '';
   let allianceAsk = 100, hordeLag = 0;
   function* feed(house, commodities) {
     yield* listings(totals[house], house, commodities);
@@ -101,11 +103,12 @@ test('Workers replay streams books, commits history and preserves the last good 
       }
       const [, id, commodities] = url.pathname.match(/\/auctions\/(110|113|116)(\/commodities)?$/);
       const house = Number(id);
+      if (throttle && house === 110) return new Response(null, { status: 429, headers: { 'retry-after': '600' } });
       const observed = source - (house === 113 ? hordeLag : 0);
       const headers = {
         'last-modified': new Date(observed).toUTCString(),
         'cache-control': 'public, max-age=86400',
-        etag: '"' + id + (commodities ?? '') + '-' + observed + '"',
+        etag: '"' + id + (commodities ?? '') + '-' + observed + (house === 110 ? allianceETag : '') + '"',
         'content-type': 'application/json'
       };
       if (request.headers.has('if-none-match')) {
@@ -123,6 +126,7 @@ test('Workers replay streams books, commits history and preserves the last good 
 
   const fetch = (path, options) => mf.dispatchFetch('http://market.test' + path, options);
   const run = (force = '') => fetch('/api/collector/run' + force, { method: 'POST', headers: { authorization: 'Bearer ' + ingest } });
+  const expiry = await mf.getKVNamespace('EXPIRY');
   const booksPath = (at, items) => {
     const date = new Date(at).toISOString().slice(0, 10);
     const hour = Math.floor(at / HOUR);
@@ -144,7 +148,9 @@ test('Workers replay streams books, commits history and preserves the last good 
   const response = await fetch('/api/snapshot');
   const published = response.headers.get('etag');
   assert.ok(published);
+  assert.equal(response.headers.get('access-control-expose-headers'), 'ETag');
   const { snapshot } = await response.json();
+  assert.equal(snapshot.spreadPersistence.version, 2);
   assert.deepEqual(snapshot.spreadPersistence.routes.market.counts[spreadKey], [1, 100, 200]);
   assert.deepEqual(snapshot.spreadPersistence.routes.resale.counts[spreadKey], [1, 50, 100]);
   assert.equal(snapshot.rows.length, result.rows);
@@ -204,23 +210,31 @@ test('Workers replay streams books, commits history and preserves the last good 
 
   const tick = async (hourOffset, minute, outcome = 'ok') => {
     const cron = new URLSearchParams({
-      cron: minute === 37 ? '37 * * * *' : '30,45 * * * *',
+      cron: '*/5 * * * *',
       time: firstHour + hourOffset * HOUR + minute * 60_000,
       format: 'json'
     });
     const response = await fetch('/cdn-cgi/local/scheduled?' + cron);
     assert.deepEqual(await response.json(), { outcome, noRetry: false });
   };
-  await tick(0, 37);
+  const prior = await expiry.get('prior-110');
+  await tick(0, 5);
   assert.equal(conditional, 6);
-  assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': published } })).status, 304);
-  await tick(0, 45);
+  await tick(0, 5);
+  await tick(0, 0);
   assert.equal(tokens, 2);
-
-  // The new :30 schedule can collect 53 minutes after the last :37 tick.
-  source += HOUR;
-  await tick(1, 30);
+  await tick(0, 10);
   assert.equal(conditional, 12);
+  assert.equal(tokens, 3);
+  assert.equal(await expiry.get('prior-110'), prior);
+  assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': published } })).status, 304);
+
+  // A late source update becomes visible at the next check in the same clock hour.
+  await tick(1, 5);
+  assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': published } })).status, 304);
+  source += HOUR;
+  await tick(1, 15);
+  assert.equal(conditional, 24);
   const refreshed = await fetch('/api/snapshot');
   const refreshedTag = refreshed.headers.get('etag');
   assert.notEqual(refreshedTag, published);
@@ -233,38 +247,36 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.deepEqual(hourly.points.map((point) => point.hour), [hour, hour, hour, nextHour, nextHour, nextHour]);
 
   invalidate = true;
-  await tick(1, 45);
-  assert.equal(tokens, 3);
   const failed = await run('?force=1');
   assert.equal(failed.status, 502);
   assert.deepEqual((await failed.json()).failures.map(({ house }) => house), [110]);
   assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': refreshedTag } })).status, 304);
 
   source += HOUR;
-  await tick(2, 30, 'exception');
+  await tick(2, 5, 'exception');
   assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': refreshedTag } })).status, 304);
   invalidate = false;
-  await tick(2, 45);
+  await tick(2, 10);
   const retried = await (await fetch('/api/snapshot')).json();
   assert.equal(retried.snapshot.houses.alliance.observedAt, new Date(source).toISOString());
-  assert.equal(tokens, 6);
-  await tick(2, 45);
-  assert.equal(tokens, 6);
+  assert.equal(tokens, 8);
+  await tick(2, 10);
+  assert.equal(tokens, 8);
 
-  // A successful :45 retry leaves the next :30 tick eligible 45 minutes later.
+  // Collection resumes normally after a failed slot and its recovery.
   source += HOUR;
-  await tick(3, 30);
+  await tick(3, 5);
   const resumed = await (await fetch('/api/snapshot')).json();
   assert.equal(resumed.snapshot.houses.alliance.observedAt, new Date(source).toISOString());
-  assert.equal(tokens, 7);
+  assert.equal(tokens, 9);
 
-  // The recovery trigger also works if the primary never reached the collector.
+  // A later slot also works if preceding slots never reached the collector.
   source += HOUR;
   await tick(4, 45);
   const recovered = await (await fetch('/api/snapshot')).json();
   assert.equal(recovered.snapshot.houses.alliance.observedAt, new Date(source).toISOString());
   assert.equal(recovered.snapshot.spreadPersistence.routes.market.counts[spreadKey][0], 5);
-  assert.equal(tokens, 8);
+  assert.equal(tokens, 10);
 
   // Multiple versions in the same source hour may revise a spread without lengthening its streak.
   const originalHour = await fetch(booksPath(source, [spreadItem]));
@@ -303,8 +315,10 @@ test('Workers replay streams books, commits history and preserves the last good 
   source += 2 * HOUR;
   assert.equal((await (await run('?force=1')).json()).status, 'published');
   const afterGap = (await (await fetch('/api/snapshot')).json()).snapshot;
-  assert.deepEqual(afterGap.spreadPersistence.routes.market.counts[spreadKey], [1, 102, 200]);
-  assert.equal(afterGap.spreadPersistence.routes.market.observations, 1);
+  const afterGapRoute = afterGap.spreadPersistence.routes.market;
+  assert.deepEqual(afterGapRoute.counts[spreadKey], [7, 102, 200]);
+  assert.equal(afterGapRoute.hours.at(-1) - afterGapRoute.hours.at(-2), 2);
+  assert.equal(afterGapRoute.observations, 7);
 
   const date = new Date(source).toISOString().slice(0, 10);
   const day = await (await fetch(`/api/commodity-books?date=${date}&items=${spreadItem}`)).json();
@@ -312,4 +326,37 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.deepEqual(day.observations.map(({ hour, house, source, books }) => ({
     hour, house, source, price: books[0][1][0][0]
   })), archived.points.map(({ hour, house, source, price }) => ({ hour, house, source, price })));
+
+  source += 3 * HOUR;
+  allianceAsk = 300;
+  await tick(10, 5);
+  const unprofitable = (await (await fetch('/api/snapshot')).json()).snapshot.spreadPersistence.routes.market;
+  assert.equal(unprofitable.observations, 8);
+  assert.equal(unprofitable.counts[spreadKey], undefined);
+  source += HOUR;
+  allianceAsk = 102;
+  await tick(11, 5);
+  const profitable = (await (await fetch('/api/snapshot')).json()).snapshot.spreadPersistence.routes.market;
+  assert.deepEqual(profitable.counts[spreadKey], [1, 102, 200]);
+  assert.equal(profitable.observations, 9);
+  source += 4 * HOUR;
+  await tick(15, 5);
+  const beforeRotation = await fetch('/api/snapshot');
+  const longGap = (await beforeRotation.json()).snapshot.spreadPersistence.routes.market;
+  assert.equal(longGap.observations, 1);
+
+  allianceETag = '-replacement';
+  await tick(15, 10);
+  assert.match((await expiry.get('prior-110', 'json')).documents[0].etag, /-replacement"/);
+  assert.equal((await fetch('/api/snapshot', {
+    headers: { 'if-none-match': beforeRotation.headers.get('etag') }
+  })).status, 304);
+
+  throttle = true;
+  await tick(15, 15);
+  const tokensDuringCooldown = tokens;
+  const budget = await fetch('/api/collector/status', { method: 'POST', headers: { authorization: 'Bearer ' + ingest } });
+  assert.ok((await budget.json()).retryAt > Date.now());
+  await tick(15, 20);
+  assert.equal(tokens, tokensDuringCooldown);
 });

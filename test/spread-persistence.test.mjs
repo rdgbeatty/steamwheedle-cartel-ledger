@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasPositiveSpread, readSpreadPrefix, snapshotPrefix } from '../shared/spread-persistence.mjs';
+import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadCoverage } from '../shared/spread-persistence.mjs';
 
 test('fee-adjusted spread checks preserve exact break-even', () => {
   assert.equal(hasPositiveSpread('market', 807.5, 1000), false);
@@ -9,6 +9,26 @@ test('fee-adjusted spread checks preserve exact break-even', () => {
   assert.equal(hasPositiveSpread('resale', 949, 1000), true);
   assert.equal(hasPositiveSpread('resale', 1, null), false);
   assert.equal(hasPositiveSpread('market', null, 1000), false);
+});
+
+test('a legacy streak carries across two missing hours within the seven-day window', () => {
+  const hour = 500_000, source = hour * 3_600_000;
+  const legacy = { sources: [source, source], observations: 168, counts: { '1:': [168, 50, 100] } };
+  const next = source + 3 * 3_600_000;
+  const route = advanceSpreadRoute(legacy, [next, next]);
+  assert.equal(route.hours[0], hour - 164);
+  assert.equal(route.observations, 166);
+  assert.equal(route.previous['1:'], 168);
+  assert.deepEqual(spreadCoverage(route), { span: 168, missing: 2 });
+  assert.deepEqual(spreadCoverage(route, 2), { span: 4, missing: 2 });
+  assert.deepEqual(spreadCoverage(route, 1), { span: 1, missing: 0 });
+
+  const correction = advanceSpreadRoute(route, [next + 1000, next + 1000]);
+  assert.deepEqual(correction.hours, route.hours);
+  assert.deepEqual(correction.previous, route.previous);
+  const longGap = advanceSpreadRoute(legacy, [next + 3_600_000, next + 3_600_000]);
+  assert.equal(longGap.observations, 1);
+  assert.deepEqual(longGap.previous, {});
 });
 
 test('spread prefix is fully optional and an oversized prefix leaves valid snapshot JSON', async () => {

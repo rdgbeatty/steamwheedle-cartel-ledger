@@ -7,7 +7,7 @@ import { closeOnBackdropClick } from './dialog.mjs';
 import { historyDialog } from './market-history.mjs';
 import { neutralResale, sortResaleRows } from '../shared/resale.mjs';
 import { TRADE_DEFAULTS, allianceTrade, tradeMatches, sortTradeRows } from '../shared/trade.mjs';
-import { currentSpread, MAX_SPREAD_HOURS, spreadObservations } from '../shared/spread-persistence.mjs';
+import { currentSpread, spreadCoverage, spreadObservations } from '../shared/spread-persistence.mjs';
 
 const $ = (id) => document.getElementById(id);
 const openHistory = historyDialog(MARKET_ORIGIN);
@@ -17,6 +17,8 @@ const count = new Intl.NumberFormat('en-US');
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const formatMargin = (margin) => margin < 0.001 ? '<0.1%' : percent.format(margin);
 let snapshot = null, sort = { key: 'profitVolume', direction: -1 };
+let snapshotTag = null, lastSnapshotCheck = 0, refreshingSnapshot = false;
+const SNAPSHOT_CHECK_INTERVAL = 5 * 60_000;
 let collectionForcedOpen = false, collectionUserOpen = false;
 let resaleSort = { key: 'expectedProfit', direction: -1 };
 let browserSort = { key: 'name', direction: 1 };
@@ -177,10 +179,8 @@ function spreadFilter(view, basis) {
   let text = control.disabled ? 'Select Minimum buyout to filter by profitable observations.' : '';
   if (requested) {
     if (!state) text = 'Fresh matching hourly spread history is unavailable. Choose Any to see today’s spreads.';
-    else if (state.observations < requested) text = `This market pair has ${state.observations} consecutive paired hourly snapshots so far. This filter requires ${requested}.`;
-    else text = view === 'market'
-      ? 'Consecutive hourly minimum asks must support a positive Alliance-to-Horde ceiling after both fees. A gap restarts the count.'
-      : 'Consecutive hourly minimum asks must support a positive spread after the Alliance fee. A gap restarts the count.';
+    else if (state.observations < requested) text = `This market pair has ${state.observations} paired hourly snapshots. This filter requires ${requested}.`;
+    else text = 'A paired hour with zero or negative profit ends the streak. Up to two missing hours in a row may be skipped.';
   }
   status.hidden = !text;
   status.textContent = text;
@@ -190,8 +190,9 @@ function spreadFilter(view, basis) {
 function appendSpread(cell, state, view, row) {
   const observed = spreadObservations(state, view, row);
   if (!observed) return;
-  const label = observed === MAX_SPREAD_HOURS ? `${observed}+` : observed;
-  cell.append(node('span', `${label} hourly observation${observed === 1 ? '' : 's'}`, 'stock'));
+  const { span, missing } = spreadCoverage(state, observed);
+  const coverage = missing ? ` across ${span} hours · ${missing} missing` : '';
+  cell.append(node('span', `${observed} hourly observation${observed === 1 ? '' : 's'}${coverage}`, 'stock'));
 }
 
 function renderMarket() {
@@ -388,27 +389,54 @@ function showProfit(row) {
   if (!$('profit-dialog').open) $('profit-dialog').showModal();
 }
 
-async function refreshSnapshot() {
-  error(null);
-  $('collect').disabled = true;
-  $('collect').textContent = 'Refreshing…';
+async function refreshSnapshot({ background = false } = {}) {
+  if (refreshingSnapshot) return;
+  refreshingSnapshot = true;
+  lastSnapshotCheck = Date.now();
+  if (!background) {
+    error(null);
+    $('collect').disabled = true;
+    $('collect').textContent = 'Refreshing…';
+  }
   try {
-    const response = await fetch(MARKET_ORIGIN + '/api/snapshot');
+    // Let the browser revalidate its cached ETag without a cross-origin preflight.
+    const response = await fetch(MARKET_ORIGIN + '/api/snapshot', {
+      cache: 'no-cache',
+      signal: AbortSignal.timeout(30_000)
+    });
+    const tag = response.headers.get('etag');
+    if (response.status === 304 || (response.ok && snapshot && tag && tag === snapshotTag)) {
+      await response.body?.cancel();
+      error(null);
+      $('progress').textContent = 'Viewing the latest published snapshot.';
+      return;
+    }
     const result = await response.json();
     if (!response.ok) throw Error(result.error || 'The request failed.');
     if (result.snapshot?.publicVersion !== 1) throw Error('The market snapshot format is unsupported.');
     snapshot = result.snapshot;
+    snapshotTag = tag;
     if ($('profit-dialog').open) $('profit-dialog').close();
     if ($('trade-dialog').open) $('trade-dialog').close();
     render();
-    $('progress').textContent = 'Hourly snapshots are published by the hosted collector.';
+    error(null);
+    $('progress').textContent = 'Viewing the latest published snapshot.';
   } catch (failure) {
-    error(failure.message);
-    $('progress').textContent = 'The latest market snapshot could not be loaded.';
+    if (!background || !snapshot) {
+      error(failure.message);
+      $('progress').textContent = 'The latest market snapshot could not be loaded.';
+    }
   } finally {
+    refreshingSnapshot = false;
     $('collect').disabled = false;
     $('collect').textContent = 'Refresh';
   }
+}
+
+function checkForSnapshot() {
+  if (!document.hidden && Date.now() - lastSnapshotCheck >= SNAPSHOT_CHECK_INTERVAL &&
+      !$('profit-dialog').open && !$('trade-dialog').open)
+    return refreshSnapshot({ background: true });
 }
 
 for (const name of views) $(`${name}-tab`).addEventListener('click', () => selectView(name));
@@ -426,7 +454,8 @@ $('collection-summary').addEventListener('click', (event) => { if (collectionFor
 $('collection-summary').addEventListener('keydown', (event) => {
   if (collectionForcedOpen && ['Enter', ' '].includes(event.key)) event.preventDefault();
 });
-$('collect').addEventListener('click', refreshSnapshot);
+$('collect').addEventListener('click', () => refreshSnapshot());
+document.addEventListener('visibilitychange', checkForSnapshot);
 for (const id of ['search', 'price-basis', 'filter-low-volume', 'alliance-cheaper', 'volume-markets', 'min-volume', 'min-unit-profit', 'min-profit-volume']) $(id).addEventListener('input', () => { pages.market = 1; render(); });
 $('reset-trade-filters').addEventListener('click', () => {
   $('filter-low-volume').checked = true; $('alliance-cheaper').checked = true; $('volume-markets').value = 'both';
@@ -465,4 +494,5 @@ setInterval(() => {
     if (Date.parse(snapshot.retainedAt) <= Date.now() - 30 * 86400000) snapshot = null;
     render();
   }
+  return checkForSnapshot();
 }, 60_000);

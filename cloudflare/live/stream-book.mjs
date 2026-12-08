@@ -220,9 +220,7 @@ export async function captureHouse(client, house, prior, { force = false, limit 
   });
   const docs = [];
   for (const index of endings.keys()) docs.push(await get(index));
-  if (docs.every((doc) => doc.notModified) && prior) {
-    return { ...prior, unchanged: true, documents: docs.map(feedMetadata) };
-  }
+  if (docs.every((doc) => doc.notModified) && prior) return prior;
   for (const [index, doc] of docs.entries()) {
     if (doc.notModified) docs[index] = await get(index, true);
   }

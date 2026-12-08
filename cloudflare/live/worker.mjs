@@ -134,7 +134,7 @@ export class BookDay extends DurableObject {
         old &&
         (old.version === version || old.source > source || (old.source === source && old.checked >= checked))
       )
-        return { reused: true };
+        return { reused: true, version: old.version };
       const key = await this.getKey(hour, true);
       if (!key) throw new PublicationError('Publication expired', 410);
       const encrypted = await Promise.all(
@@ -392,6 +392,7 @@ async function serveSnapshot(request, env) {
   const remaining = (metadata?.expires ?? 0) - Math.ceil(Date.now() / 1000);
   const headers = new Headers({
     'access-control-allow-origin': PAGES_ORIGIN,
+    'access-control-expose-headers': 'ETag',
     'cache-control': 'no-store'
   });
   if (!value || remaining <= 0) {
@@ -417,6 +418,7 @@ export default {
     const result = await collector(env).run({ scheduledTime: event.scheduledTime });
     if (['incomplete', 'failed', 'credentials-required'].includes(result.status))
       throw Error('Market collection: ' + JSON.stringify(result));
+    console.log({ event: 'market-collection', scheduledTime: event.scheduledTime, ...result });
   },
   async fetch(request, env) {
     const url = new URL(request.url),

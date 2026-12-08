@@ -6,10 +6,11 @@ import { BudgetError } from '../../src/request-budget.mjs';
 import { collectCatalog } from '../../src/catalog.mjs';
 import { FACTIONS, mergeRows } from '../../src/market.mjs';
 import { US_PVP } from '../../shared/market.mjs';
-import { hasPositiveSpread, MAX_SPREAD_HOURS, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
+import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, RETENTION = 30 * DAY;
+const POLL_INTERVAL = 5 * 60_000;
 const CATALOG_KEY = 'collector-catalog-v1';
 const SCHEDULE_KEY = 'scheduled-collection';
 export const MAX_SNAPSHOT = 8 * 1024 * 1024;
@@ -24,21 +25,15 @@ export class MarketCollector extends DurableObject {
     try {
       if (scheduledTime === undefined) return await this.collect({ force, revalidate: false });
 
-      const hour = Math.floor(scheduledTime / HOUR);
-      const retry = new Date(scheduledTime).getUTCMinutes() === 45;
+      const slot = Math.floor(scheduledTime / POLL_INTERVAL);
       const previous = await this.ctx.storage.get(SCHEDULE_KEY);
-      if (previous?.hour > hour) return { status: 'skipped' };
-      if (previous?.hour === hour) {
-        if (!retry || previous.retry || ['published', 'unchanged', 'credentials-required'].includes(previous.status))
-          return { status: 'skipped' };
-        if (previous.retryAt > Date.now()) return { status: 'deferred', retryAt: previous.retryAt };
-      }
+      if (previous?.slot >= slot) return { status: 'skipped' };
+      if (previous?.retryAt > Date.now()) return { status: 'deferred', retryAt: previous.retryAt };
 
-      // Persist the attempt before collecting so an interrupted run still has a retry limit.
-      const attempt = { hour, retry, status: 'started' };
-      await this.ctx.storage.put(SCHEDULE_KEY, attempt);
+      // Deduplicate interrupted or repeated invocations. The next slot can retry.
+      await this.ctx.storage.put(SCHEDULE_KEY, { slot });
       const result = await this.collect({ force, revalidate: true });
-      await this.ctx.storage.put(SCHEDULE_KEY, { ...attempt, status: result.status, retryAt: result.retryAt ?? 0 });
+      if (result.retryAt) await this.ctx.storage.put(SCHEDULE_KEY, { slot, retryAt: result.retryAt });
       return result;
     } finally {
       this.running = false;
@@ -73,21 +68,25 @@ export class MarketCollector extends DurableObject {
         try {
           const prior = await this.env.EXPIRY.get('prior-' + house, 'json');
           const result = !force && !revalidate && prior?.documents?.every((doc) => doc.freshUntil > checked)
-            ? { ...prior, unchanged: true, cached: true }
+            ? { ...prior, cached: true }
             : await captureHouse(client, house, prior, { force });
           if (!Number.isSafeInteger(result.source) || result.source <= Date.now() - RETENTION)
             throw Error('Missing or expired market source.');
-          const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(result.source / DAY));
-          if (result.frame) {
-            await day.writePublication({ house, source: result.source, version: result.version, checked: Date.now() }, result.frame);
-          }
           const { version, source, documents, commodityItems } = result;
-          if (!result.cached) {
+          const changed = version !== prior?.version;
+          if (result.frame && (changed || force)) {
+            const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(source / DAY));
+            const publication = await day.writePublication({ house, source, version, checked: Date.now() }, result.frame);
+            if (publication.reused && publication.version !== version) throw Error('A newer market book is already committed.');
+          }
+          // Blizzard can return equivalent content with a replacement validator.
+          if (result.frame && (changed || force || documents.some((doc, index) =>
+            doc.etag !== prior.documents[index].etag || doc.lastModified !== prior.documents[index].lastModified))) {
             await this.env.EXPIRY.put('prior-' + house, JSON.stringify({ version, source, documents, commodityItems }), {
               expiration: Math.floor((source + RETENTION) / 1000)
             });
           }
-          await control.check(house, checked, source, result.cached ? 'cached' : result.unchanged ? 'unchanged' : 'changed');
+          await control.check(house, checked, source, result.cached ? 'cached' : changed ? 'changed' : 'unchanged');
           houses[faction] = { id: house, status: 'ok', observedAt: new Date(source).toISOString(), version };
         } catch (error) {
           if (error instanceof BudgetError) throw error;
@@ -150,15 +149,11 @@ export class MarketCollector extends DurableObject {
         if (prior?.sources?.[0] >= Date.now() - 2 * DAY) routes[name] = prior;
         continue;
       }
-      const previous = priorHour === hour ? prior.previous : priorHour === hour - 1
-        ? Object.fromEntries(Object.entries(prior.counts).map(([key, [count]]) => [key, count])) : {};
-      const observations = priorHour === hour ? prior.observations : priorHour === hour - 1
-        ? Math.min((prior.observations ?? 0) + 1, MAX_SPREAD_HOURS) : 1;
-      const state = { sources, observations, previous, counts: {} };
+      const state = advanceSpreadRoute(prior, sources);
       routes[name] = state;
       active.push({ name, pair, state });
     }
-    if (!active.length) return { version: 1, routes };
+    if (!active.length) return { version: SPREAD_PERSISTENCE_VERSION, routes };
     for (let shard = 0; shard < SHARDS; shard++) {
       const asks = {};
       for (const faction of new Set(active.flatMap(({ pair }) => pair))) {
@@ -171,11 +166,11 @@ export class MarketCollector extends DurableObject {
           const sellPrice = asks[sell].get(key);
           if (!hasPositiveSpread(name, buyPrice, sellPrice)) continue;
           const priorCount = state.previous[key] ?? 0;
-          state.counts[key] = [Math.min(priorCount + 1, MAX_SPREAD_HOURS), buyPrice, sellPrice];
+          state.counts[key] = [Math.min(priorCount + 1, state.observations), buyPrice, sellPrice];
         }
       }
     }
-    return { version: 1, routes };
+    return { version: SPREAD_PERSISTENCE_VERSION, routes };
   }
 }
 
