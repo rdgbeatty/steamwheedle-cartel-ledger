@@ -11,9 +11,11 @@
       <h1>Privacy and retention</h1>
       <p>
         Steamwheedle Cartel Ledger displays public US PvP auction prices from Blizzard Entertainment. The collector
-        discards raw auction responses after processing. The current market snapshot includes item metadata and
-        anonymous quotes and expires within 30 days of its oldest source. Anonymous price and stock history
-        is available for up to 90 days from its source.
+        discards raw auction responses after processing. To estimate sales, it keeps the previous feed's auction IDs,
+        quantities, prices and time-left values until the next feed is compared, for no more than 24 hours. The
+        current market snapshot includes item metadata and anonymous quotes and expires within 30 days of its
+        oldest source. Anonymous price and stock history and hourly sales estimates are available for up to
+        90 days from their source.
       </p>
       <p>
         The public market app requires no sign-in and uses no advertising trackers. GitHub Pages hosts the

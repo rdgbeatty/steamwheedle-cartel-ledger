@@ -5,6 +5,7 @@ import { HISTORY_BATCH_HOURS } from '../../shared/market.mjs';
 import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
 import { COMMODITY_BOOKS_PATH, commodityQuery, selectCommodities } from './commodity-books.mjs';
+import { decodeEstimate } from './sales-classifier.mjs';
 
 export { MarketCollector };
 
@@ -70,7 +71,46 @@ export class BookDay extends DurableObject {
       hour INTEGER, house INTEGER, source INTEGER, checked INTEGER, version TEXT, PRIMARY KEY(hour,house));
       CREATE TABLE IF NOT EXISTS blocks(
       shard INTEGER, hour INTEGER, house INTEGER, chart BLOB, depth BLOB, PRIMARY KEY(shard,hour,house));
-      CREATE TABLE IF NOT EXISTS keys_created(hour INTEGER PRIMARY KEY)`);
+      CREATE TABLE IF NOT EXISTS keys_created(hour INTEGER PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS sales(
+      hour INTEGER, house INTEGER, method TEXT, start INTEGER, finish INTEGER, body BLOB, PRIMARY KEY(hour,house,method,start))`);
+  }
+  hasSales() {
+    return this.sql.exec("SELECT 1 FROM sqlite_master WHERE name='sales'").toArray().length > 0;
+  }
+  // Hourly sales estimates share the market books' hour keys and 90-day expiry.
+  async writeSales({ house, method, start, end }, body) {
+    const hour = Math.floor(end / HOUR);
+    if (!HOUSES.includes(house) || !['id', 'archive'].includes(method) || !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) || start >= end || hour <= hourNow() - 2160 || end > Date.now() + 60000 ||
+        !(body?.length > 0) || body.length > MAX_BOOK)
+      throw new PublicationError('Invalid sales estimate', 400);
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.ensureSchema();
+      const key = await this.getKey(hour, true);
+      if (!key) throw new PublicationError('Publication expired', 410);
+      const encrypted = await seal(key, body);
+      if ((await this.ctx.storage.getAlarm()) === null)
+        await this.ctx.storage.setAlarm((Math.floor(hour / 24) + 1) * DAY + 90 * DAY);
+      this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?,?,?)', hour, house, method, start, end, encrypted);
+      return { stored: true };
+    });
+  }
+  async readSales(from, to, house = null) {
+    if (!this.hasSales()) return [];
+    const rows = this.sql.exec(
+      'SELECT hour,house,body FROM sales WHERE hour BETWEEN ? AND ?' + (house ? ' AND house=?' : '') + ' ORDER BY hour,house,start',
+      from, to, ...(house ? [house] : [])
+    ).toArray();
+    await this.loadKeys(rows.map(({ hour }) => hour));
+    const result = [];
+    for (const { hour, body } of rows) {
+      if (hour <= hourNow() - 2160) continue;
+      const key = this.keys.get(hour);
+      if (!key) throw Error('Publication key temporarily unavailable.');
+      result.push({ hour, ...decodeEstimate(bytes(await open(key, body))) });
+    }
+    return result;
   }
   async getKey(hour, create = false) {
     if (hour <= hourNow() - 2160) return null;
@@ -411,6 +451,39 @@ async function serveSnapshot(request, env) {
   return new Response(value, { headers, encodeBody: 'manual' });
 }
 
+// Hourly sales intervals for one item, or house-level totals and time-left bucket
+// diagnostics when no item is given. Intervals are keyed by the hour their later feed lands in.
+async function serveSales(p, env) {
+  const item = p.has('item') ? Number(p.get('item')) : null;
+  const house = p.has('house') ? Number(p.get('house')) : null;
+  const from = Number(p.get('from')), to = Number(p.get('to'));
+  if ((item !== null && (!Number.isSafeInteger(item) || item < 1)) || (house !== null && !HOUSES.includes(house)) ||
+      !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= hourNow() - 2160 || to > hourNow() ||
+      from > to || to - from >= HISTORY_BATCH_HOURS)
+    return historyJson({ error: 'Invalid item, house or hour range' }, 400);
+  const reads = [];
+  for (let day = Math.floor(from / 24); day <= Math.floor(to / 24); day++)
+    reads.push(dayStub(env, day * 24).readSales(from, to, house));
+  let estimates;
+  try {
+    estimates = (await Promise.all(reads)).flat();
+  } catch {
+    return historyJson({ error: 'Sales estimates are temporarily unavailable' }, 502);
+  }
+  const intervals = estimates.map(({ hour, house, method, start, end, elapsed, anomalies, buckets, items }) => {
+    const interval = { hour, house, method, start, end, elapsed };
+    if (item === null) {
+      Object.assign(interval, { anomalies, buckets, items: items.length,
+        sold: items.reduce((sum, row) => sum + row[2], 0), expired: items.reduce((sum, row) => sum + row[3], 0) });
+    } else {
+      const row = items.find(([id]) => id === item);
+      interval.item = row ? { commodity: row[1] === 1, sold: row[2], expired: row[3], levels: row[4] } : null;
+    }
+    return interval;
+  });
+  return historyJson({ dataset: 'forever-us-pvp', item, from, to, intervals });
+}
+
 const dayStub = (env, hour) => env.BOOKS.getByName('forever-us-pvp/' + Math.floor(hour / 24));
 const collector = (env) => env.COLLECTOR.getByName('forever-us-pvp');
 export default {
@@ -437,6 +510,7 @@ export default {
         return commodityError('Market history is temporarily unavailable.', 503);
       }
     }
+    if (request.method === 'GET' && url.pathname === '/api/sales') return serveSales(p, env);
     const control = env.CONTROL.getByName('live');
     if (request.method === 'GET' && url.pathname === '/api/status')
       return json({ dataset: 'forever-us-pvp', houses: await control.status() });

@@ -69,12 +69,12 @@ test('Workers replay streams books, commits history and preserves the last good 
   let invalidate = false, conditional = 0, tokens = 0;
   let throttle = false;
   let allianceETag = '';
-  let allianceAsk = 100, hordeLag = 0;
+  let allianceAsk = 100, hordeLag = 0, commodityUnits = 30, dearListing = true;
   function* feed(house, commodities) {
     yield* listings(totals[house], house, commodities);
     if (commodities) {
-      yield { id: 2 ** 39 + 1, item: { id: commodity }, quantity: 30, unit_price: 90 };
-      yield { id: 2 ** 39 + 2, item: { id: commodity }, quantity: 10, unit_price: 120 };
+      yield { id: 2 ** 39 + 1, item: { id: commodity }, quantity: commodityUnits, unit_price: 90, time_left: 'LONG' };
+      if (dearListing) yield { id: 2 ** 39 + 2, item: { id: commodity }, quantity: 10, unit_price: 120, time_left: 'SHORT' };
     }
     if (!commodities) yield { id: 2 ** 39, item: { id: spreadItem }, quantity: 1,
       buyout: house === 110 ? allianceAsk : house === 113 ? 200 : 50 };
@@ -144,6 +144,9 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(result.requests, 8);
   assert.equal(tokens, 1);
   assert.ok(result.rows >= 5_000 && result.bytes > 0);
+  // The fixture's first source is about a day old, so its listing state is not kept.
+  assert.deepEqual(result.sales, { 110: 'expired', 113: 'expired', 116: 'expired' });
+  assert.deepEqual((await expiry.list({ prefix: 'listings-' })).keys, []);
 
   const response = await fetch('/api/snapshot');
   const published = response.headers.get('etag');
@@ -235,6 +238,9 @@ test('Workers replay streams books, commits history and preserves the last good 
   source += HOUR;
   await tick(1, 15);
   assert.equal(conditional, 24);
+  const listingKeys = (await expiry.list({ prefix: 'listings-' })).keys;
+  assert.deepEqual(listingKeys.map(({ name }) => name), ['listings-110', 'listings-113', 'listings-116']);
+  for (const { expiration } of listingKeys) assert.equal(expiration, (source + 24 * HOUR) / 1000);
   const refreshed = await fetch('/api/snapshot');
   const refreshedTag = refreshed.headers.get('etag');
   assert.notEqual(refreshedTag, published);
@@ -253,12 +259,28 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': refreshedTag } })).status, 304);
 
   source += HOUR;
+  commodityUnits = 25;
+  dearListing = false;
   await tick(2, 5, 'exception');
   assert.equal((await fetch('/api/snapshot', { headers: { 'if-none-match': refreshedTag } })).status, 304);
   invalidate = false;
   await tick(2, 10);
   const retried = await (await fetch('/api/snapshot')).json();
   assert.equal(retried.snapshot.houses.alliance.observedAt, new Date(source).toISOString());
+  const salesHour = Math.floor(source / HOUR);
+  const sales = await fetch(`/api/sales?item=${commodity}&house=113&from=${salesHour}&to=${salesHour}`);
+  assert.equal(sales.headers.get('access-control-allow-origin'), 'https://rdgbeatty.github.io');
+  // A partial fill sells 5. The dearer SHORT listing could have expired, but no cheaper
+  // listing stayed whole, so the fill-order rule counts it as sold.
+  assert.deepEqual((await sales.json()).intervals, [{
+    hour: salesHour, house: 113, method: 'id', start: source - HOUR, end: source, elapsed: [HOUR, HOUR],
+    item: { commodity: true, sold: 15, expired: 0, levels: [[90, 5, 0], [120, 10, 0]] }
+  }]);
+  const summary = await (await fetch(`/api/sales?from=${salesHour}&to=${salesHour}`)).json();
+  assert.deepEqual(summary.intervals.map(({ house, sold, anomalies }) => [house, sold, anomalies]),
+    [[110, 15, 0], [113, 15, 0], [116, 15, 0]]);
+  assert.equal(summary.intervals[0].buckets.missing[1][1], 1);
+  assert.equal((await fetch('/api/sales?from=0&to=1')).status, 400);
   assert.equal(tokens, 8);
   await tick(2, 10);
   assert.equal(tokens, 8);

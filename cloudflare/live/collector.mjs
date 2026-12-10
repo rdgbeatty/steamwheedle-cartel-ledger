@@ -8,6 +8,8 @@ import { FACTIONS, mergeRows } from '../../src/market.mjs';
 import { US_PVP } from '../../shared/market.mjs';
 import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs';
+import { classifyListings, decodeListingState, encodeEstimate, encodeListingState, feedTimes, intervalProblem,
+  LISTING_STATE_PREFIX, listingStateExpiry } from './sales-classifier.mjs';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, RETENTION = 30 * DAY;
 const POLL_INTERVAL = 5 * 60_000;
@@ -60,6 +62,7 @@ export class MarketCollector extends DurableObject {
       return { status: 'credentials-required' };
 
     const houses = {};
+    const sales = {};
     const failures = [];
     let phase = 'markets';
     try {
@@ -86,6 +89,7 @@ export class MarketCollector extends DurableObject {
               expiration: Math.floor((source + RETENTION) / 1000)
             });
           }
+          if (result.book && changed) sales[house] = await this.estimateSales(house, result).catch(() => 'failed');
           await control.check(house, checked, source, result.cached ? 'cached' : changed ? 'changed' : 'unchanged');
           houses[faction] = { id: house, status: 'ok', observedAt: new Date(source).toISOString(), version };
         } catch (error) {
@@ -95,7 +99,7 @@ export class MarketCollector extends DurableObject {
           await control.check(house, checked, null, 'failed').catch(() => {});
         }
       }
-      if (failures.length) return { status: 'incomplete', failures };
+      if (failures.length) return { status: 'incomplete', failures, sales };
       phase = 'catalog';
       let catalog = await this.env.EXPIRY.get(CATALOG_KEY, 'json');
       if (!catalog || Date.parse(catalog.generatedAt) <= startedAt - DAY ||
@@ -108,7 +112,7 @@ export class MarketCollector extends DurableObject {
       const versions = FACTIONS.map((name) => houses[name].version);
       if (!force && previous?.catalog === catalog.generatedAt &&
           versions.every((version, index) => version === previous.versions[index]))
-        return { status: 'unchanged', requests: client.requests };
+        return { status: 'unchanged', requests: client.requests, ...(Object.keys(sales).length ? { sales } : {}) };
       phase = 'read-history';
       const frames = {};
       for (const faction of FACTIONS) {
@@ -126,13 +130,38 @@ export class MarketCollector extends DurableObject {
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
       await this.ctx.storage.put('published', { catalog: catalog.generatedAt, versions });
-      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests };
+      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales };
     } catch (error) {
       if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
       return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
     } finally {
       client.dispose();
     }
+  }
+
+  // Compares the committed feed with the previous one. The new listing state replaces
+  // the old before the estimate is written, so a failure leaves a gap, never a double count.
+  async estimateSales(house, { book, version, documents }) {
+    const key = LISTING_STATE_PREFIX + house;
+    const current = { house, version, times: feedTimes(documents) };
+    const stored = await this.env.EXPIRY.get(key, 'arrayBuffer');
+    let previous = null;
+    try {
+      previous = stored && decodeListingState(stored);
+    } catch {
+      previous = null;
+    }
+    const problem = intervalProblem(previous, current);
+    if (problem === 'regressed' || problem === 'unchanged') return problem;
+    const estimate = problem ? null : classifyListings(previous, book, current);
+    previous = null; // Release the old IDs before encoding the new state.
+    const expiration = listingStateExpiry(current.times);
+    if (expiration) await this.env.EXPIRY.put(key, encodeListingState(book, current), { expiration });
+    else await this.env.EXPIRY.delete(key);
+    if (!estimate) return !expiration ? 'expired' : problem === 'missing' ? 'started' : 'restarted';
+    const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(estimate.end / DAY));
+    await day.writeSales({ house, method: 'id', start: estimate.start, end: estimate.end }, encodeEstimate(estimate));
+    return 'estimated';
   }
 
   async spreadPersistence(houses, frames) {

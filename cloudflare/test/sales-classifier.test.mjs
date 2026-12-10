@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { HouseBook } from '../live/stream-book.mjs';
+import {
+  classifyListings, decodeEstimate, decodeListingState, encodeEstimate, encodeListingState, intervalProblem,
+  listingStateExpiry, LISTING_STATE_TTL
+} from '../live/sales-classifier.mjs';
+import { lowerFloor, NO_FLOOR, soldUnderFillOrder } from '../../shared/fill-order.mjs';
+
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+const T0 = Date.UTC(2026, 11, 10, 12);
+
+// Listing shorthand: [id, item, quantity, unitPrice, timeLeft, commodity, bonus?]
+function book(listings) {
+  const result = new HouseBook(64);
+  for (const [id, item, quantity, price, time_left, commodity, bonus] of listings) {
+    const row = { id, item: { id: item, ...(bonus ? { bonus_lists: [bonus] } : {}) }, quantity, time_left };
+    if (commodity) row.unit_price = price;
+    else row.buyout = price * quantity;
+    result.add(row, commodity);
+  }
+  return result;
+}
+
+function state(listings, times, version = 'a') {
+  return decodeListingState(encodeListingState(book(listings), { house: 113, version, times }));
+}
+
+function classify(before, after, elapsed = HOUR) {
+  const previous = state(before, [T0, T0]);
+  const times = [T0 + elapsed, T0 + elapsed];
+  const current = { house: 113, version: 'b', times };
+  assert.equal(intervalProblem(previous, current, T0 + elapsed), null);
+  return classifyListings(previous, book(after), current);
+}
+
+const entry = (estimate, item) => estimate.items.find(([id]) => id === item);
+
+test('fill-order floor: equal prices still sell, dearer offers do not', () => {
+  let floor = NO_FLOOR;
+  assert.equal(soldUnderFillOrder(50, floor), true);
+  floor = lowerFloor(lowerFloor(floor, 12), 10);
+  assert.equal(floor, 10);
+  assert.equal(soldUnderFillOrder(9, floor), true);
+  assert.equal(soldUnderFillOrder(10, floor), true);
+  assert.equal(soldUnderFillOrder(11, floor), false);
+});
+
+test('listing state round-trips without loss', () => {
+  const listings = [[2 ** 40 + 7, 13755, 20, 297, 'LONG', true], [9, 2589, 2, 1234.5, 'VERY_LONG', false, 400]];
+  const original = book(listings);
+  const decoded = decodeListingState(encodeListingState(original, { house: 113, version: 'v', times: [T0, T0 + 1] }));
+  assert.equal(decoded.count, 2);
+  assert.deepEqual([...decoded.ids], [2 ** 40 + 7, 9]);
+  assert.deepEqual([...decoded.quantities], [20, 2]);
+  assert.deepEqual([...decoded.prices], [297, 1234.5]);
+  assert.deepEqual([...decoded.flags], [3 | 8, 4]);
+  assert.deepEqual(decoded.groups, original.groups);
+  assert.deepEqual(decoded.times, [T0, T0 + 1]);
+});
+
+test('a lower commodity quantity counts the decrease as sold', () => {
+  const estimate = classify([[1, 100, 10, 50, 'LONG', true]], [[1, 100, 6, 50, 'LONG', true]]);
+  assert.deepEqual(entry(estimate, 100), [100, 1, 4, 0, [[50, 4, 0]]]);
+  assert.equal(estimate.anomalies, 0);
+});
+
+test('missing IDs follow their time-left bucket and the elapsed time', () => {
+  const cases = [
+    ['SHORT', HOUR, 'expired'], ['MEDIUM', 15 * MINUTE, 'sold'], ['MEDIUM', HOUR, 'expired'],
+    ['LONG', HOUR, 'sold'], ['LONG', 3 * HOUR, 'expired'], ['VERY_LONG', 3 * HOUR, 'sold'],
+    ['VERY_LONG', 9 * HOUR, 'expired'], [undefined, HOUR, 'expired']
+  ];
+  for (const [bucket, elapsed, outcome] of cases) {
+    const estimate = classify([[1, 200, 1, 900, bucket, false]], [], elapsed);
+    const [, , sold, expired] = entry(estimate, 200);
+    assert.deepEqual([sold, expired], outcome === 'sold' ? [1, 0] : [0, 1], `${bucket} after ${elapsed / MINUTE} min`);
+  }
+});
+
+test('the fill-order rule resolves commodities that could have expired', () => {
+  const estimate = classify([
+    [1, 300, 5, 10, 'LONG', true], // stays unchanged: floor 10
+    [2, 300, 3, 8, 'SHORT', true], // cheaper than the floor: sold
+    [3, 300, 4, 10, 'SHORT', true], // equal to the floor: sold
+    [4, 300, 7, 12, 'MEDIUM', true], // dearer than the floor: expired
+    [5, 300, 2, 30, 'LONG', true], // could not have expired: sold
+    [6, 301, 9, 40, 'SHORT', true] // nothing of item 301 remains: sold
+  ], [[1, 300, 5, 10, 'LONG', true]]);
+  assert.deepEqual(entry(estimate, 300), [300, 1, 9, 7, [[8, 3, 0], [10, 4, 0], [12, 0, 7], [30, 2, 0]]]);
+  assert.deepEqual(entry(estimate, 301), [301, 1, 9, 0, [[40, 9, 0]]]);
+});
+
+test('a partly bought cheaper listing does not hold the floor', () => {
+  const estimate = classify([[1, 300, 5, 10, 'LONG', true], [2, 300, 4, 12, 'SHORT', true]],
+    [[1, 300, 2, 10, 'LONG', true]]);
+  assert.deepEqual(entry(estimate, 300), [300, 1, 7, 0, [[10, 3, 0], [12, 4, 0]]]);
+});
+
+test('variants of one base item aggregate, and changed listings count as anomalies', () => {
+  const estimate = classify([
+    [1, 400, 1, 500, 'LONG', false, 11], [2, 400, 1, 700, 'LONG', false, 12], [3, 400, 1, 800, 'LONG', false]
+  ], [[3, 400, 1, 850, 'LONG', false]]);
+  assert.deepEqual(entry(estimate, 400), [400, 0, 2, 0, [[500, 1, 0], [700, 1, 0]]]);
+  assert.equal(estimate.anomalies, 1);
+});
+
+test('bucket diagnostics count fresh, moved and missing listings', () => {
+  const estimate = classify([[1, 500, 1, 5, 'VERY_LONG', false], [2, 501, 1, 5, 'SHORT', true]],
+    [[1, 500, 1, 5, 'LONG', false], [3, 502, 2, 5, 'VERY_LONG', true]]);
+  assert.equal(estimate.buckets.moves[0][4][3], 1);
+  assert.equal(estimate.buckets.missing[1][1], 1);
+  assert.equal(estimate.buckets.fresh[1][4], 1);
+  assert.deepEqual(estimate.elapsed, [HOUR, HOUR]);
+  assert.deepEqual(decodeEstimate(encodeEstimate(estimate)), estimate);
+});
+
+test('a gap longer than 24 hours restarts without estimating', () => {
+  const previous = state([[1, 600, 1, 5, 'LONG', true]], [T0, T0]);
+  const late = { house: 113, version: 'b', times: [T0 + 25 * HOUR, T0 + 25 * HOUR] };
+  assert.equal(intervalProblem(previous, late, T0 + 25 * HOUR), 'expired');
+  assert.equal(intervalProblem(null, late, T0 + 25 * HOUR), 'missing');
+  assert.equal(intervalProblem(previous, { ...late, version: 'a' }, T0 + HOUR), 'unchanged');
+  assert.equal(intervalProblem(previous, { house: 113, version: 'b', times: [T0 - 1, T0] }, T0), 'regressed');
+  assert.equal(intervalProblem(previous, { house: 110, version: 'b', times: [T0 + HOUR, T0 + HOUR] }, T0 + HOUR), 'missing');
+});
+
+test('previous state expires within 24 hours of its oldest source', () => {
+  assert.equal(listingStateExpiry([T0, T0 + HOUR], T0 + HOUR), (T0 + LISTING_STATE_TTL) / 1000);
+  assert.equal(listingStateExpiry([T0, T0], T0 + LISTING_STATE_TTL - 30_000), null);
+  // Even a state read before KV removes it is refused once it is 24 hours old.
+  const previous = state([[1, 600, 1, 5, 'LONG', true]], [T0, T0]);
+  assert.equal(intervalProblem(previous, { house: 113, version: 'b', times: [T0 + HOUR, T0 + HOUR] }, T0 + LISTING_STATE_TTL), 'expired');
+});

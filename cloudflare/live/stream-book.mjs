@@ -5,6 +5,7 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { normalizeAuction } from '../../shared/auction.mjs';
 import { MAX_COMMODITY_ITEMS } from '../../shared/market.mjs';
 import { ApiError } from '../../src/blizzard.mjs';
+import { timeLeftCode } from './sales-classifier.mjs';
 
 export const SHARDS = 32;
 export const MAX_BOOK = 4 * 1024 * 1024;
@@ -81,7 +82,7 @@ async function readAuctions(response, byteLimit, house, add) {
   }
 }
 
-class HouseBook {
+export class HouseBook {
   constructor(limit) {
     this.limit = limit;
     const slots = 2 ** Math.ceil(Math.log2(limit * 2));
@@ -89,6 +90,9 @@ class HouseBook {
     this.quantities = new Float64Array(slots);
     this.total = new Float64Array(slots);
     this.series = new Uint32Array(slots);
+    // Time-left bucket code in the low bits and the commodity-feed flag in bit 3.
+    // The sales classifier reads them and never writes them to an archive.
+    this.flags = new Uint8Array(slots);
     this.order = new Uint32Array(limit);
     this.groups = [];
     this.groupIds = new Map();
@@ -96,12 +100,23 @@ class HouseBook {
     this.variantText = 0;
   }
 
-  add(raw) {
-    const { id, itemId, variant, quantity, totalBuyout } = normalizeAuction(raw);
-    if (variant.length > MAX_VARIANT) throw new ApiError('Auction variant exceeded the size limit.');
+  slotFor(id) {
     const mask = this.ids.length - 1;
     let slot = Math.imul((id | 0) ^ Math.floor(id / 2 ** 32), 0x9e3779b1) & mask;
     while (this.ids[slot] && this.ids[slot] !== id) slot = (slot + 1) & mask;
+    return slot;
+  }
+
+  // Returns the slot holding an auction ID, or -1.
+  find(id) {
+    const slot = this.slotFor(id);
+    return this.ids[slot] === id ? slot : -1;
+  }
+
+  add(raw, commodity = false) {
+    const { id, itemId, variant, quantity, totalBuyout } = normalizeAuction(raw);
+    if (variant.length > MAX_VARIANT) throw new ApiError('Auction variant exceeded the size limit.');
+    const slot = this.slotFor(id);
     const key = itemId + ':' + variant;
     let group = this.groupIds.get(key);
     if (this.ids[slot]) {
@@ -122,6 +137,7 @@ class HouseBook {
     this.quantities[slot] = quantity;
     this.total[slot] = totalBuyout ?? 0;
     this.series[slot] = group;
+    this.flags[slot] = timeLeftCode(raw.time_left) | (commodity ? 8 : 0);
     this.order[this.count++] = slot;
   }
 
@@ -212,7 +228,7 @@ export async function captureHouse(client, house, prior, { force = false, limit 
   let book;
   const readBody = (index) => (response, byteLimit) => readAuctions(response, byteLimit, house, (row) => {
     book ??= new HouseBook(limit);
-    book.add(row);
+    book.add(row, index === 1);
     if (index === 1 && commodityItems.size <= MAX_COMMODITY_ITEMS) commodityItems.add(row.item.id);
   });
   const get = (index, forceBody = false) => client.get(path + endings[index], {
@@ -234,11 +250,13 @@ export async function captureHouse(client, house, prior, { force = false, limit 
     return meta;
   });
   const source = Math.min(...documents.map((doc) => Date.parse(doc.retainedAt)));
-  const frame = (book ?? new HouseBook(1)).encode();
+  book ??= new HouseBook(1);
+  const frame = book.encode();
   const version = createHash('sha256').update(frame)
     .update(JSON.stringify([house, source, documents.map((doc) => doc.lastModified || doc.etag)]))
     .digest('hex');
-  return { source, documents, version, frame, commodityItems: [...commodityItems].sort((a, b) => a - b) };
+  // The listing book stays in memory for the sales classifier and is never stored.
+  return { source, documents, version, frame, book, commodityItems: [...commodityItems].sort((a, b) => a - b) };
 }
 
 function feedMetadata({ lastModified, etag, retainedAt, observedAt, freshUntil }) {
