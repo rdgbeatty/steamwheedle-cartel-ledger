@@ -71,7 +71,9 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 
 ## To do
 
-- Estimate market activity from our own hourly stock and order-book history. Validate what stock changes can tell us about sales.
+- Implement the [Alliance → Neutral trade score](docs/alliance-neutral-score-spec.md), including sales estimates from auction IDs and the archive.
+- After the ID-based sales classifier ships, build [neutral route activity](docs/neutral-route-activity.md).
+- Decide how Alliance → Neutral should treat Horde price spikes versus steady trades. [Deferred items](docs/alliance-neutral-score-spec.md#deferred)
 - Investigate Cloudflare backups and rehearse a restore of market books and their expiring keys while preserving the retention policy.
 
 ## Validation and limitations
