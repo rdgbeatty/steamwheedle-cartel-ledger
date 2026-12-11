@@ -6,7 +6,7 @@ import {
   listingStateExpiry, LISTING_STATE_TTL
 } from '../live/sales-classifier.mjs';
 import { lowerFloor, NO_FLOOR, soldUnderFillOrder } from '../../shared/fill-order.mjs';
-import { matchRelists } from '../../shared/relist.mjs';
+import { matchRelists, relistMatch } from '../../shared/relist.mjs';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const T0 = Date.UTC(2026, 11, 10, 12);
@@ -62,7 +62,7 @@ test('listing state round-trips without loss', () => {
 
 test('a lower commodity quantity counts the decrease as sold', () => {
   const estimate = classify([[1, 100, 10, 50, 'LONG', true]], [[1, 100, 6, 50, 'LONG', true]]);
-  assert.deepEqual(entry(estimate, 100), [100, 1, 4, 0, [[50, 4, 0, 0]], 0]);
+  assert.deepEqual(entry(estimate, 100), [100, 1, 4, 0, [[50, 4, 0, 0, 0]], 0, [0, 0, 0, 0, 0]]); // A partial fill is never ambiguous.
   assert.equal(estimate.anomalies, 0);
 });
 
@@ -88,21 +88,22 @@ test('the fill-order rule resolves commodities that could have expired', () => {
     [5, 300, 2, 30, 'LONG', true], // could not have expired: sold
     [6, 301, 9, 40, 'SHORT', true] // nothing of item 301 remains: sold
   ], [[1, 300, 5, 10, 'LONG', true]]);
-  assert.deepEqual(entry(estimate, 300), [300, 1, 9, 7, [[8, 3, 0, 0], [10, 4, 0, 0], [12, 0, 7, 0], [30, 2, 0, 0]], 0]);
-  assert.deepEqual(entry(estimate, 301), [301, 1, 9, 0, [[40, 9, 0, 0]], 0]);
+  // Guessed sales are tagged: 4 tie the floor, 3 are below it, and item 301 has no floor.
+  assert.deepEqual(entry(estimate, 300), [300, 1, 9, 7, [[8, 3, 0, 0, 3], [10, 4, 0, 0, 4], [12, 0, 7, 0, 0], [30, 2, 0, 0, 0]], 0, [4, 3, 0, 0, 0]]);
+  assert.deepEqual(entry(estimate, 301), [301, 1, 9, 0, [[40, 9, 0, 0, 9]], 0, [0, 0, 9, 0, 0]]);
 });
 
 test('a partly bought cheaper listing does not hold the floor', () => {
   const estimate = classify([[1, 300, 5, 10, 'LONG', true], [2, 300, 4, 12, 'SHORT', true]],
     [[1, 300, 2, 10, 'LONG', true]]);
-  assert.deepEqual(entry(estimate, 300), [300, 1, 7, 0, [[10, 3, 0, 0], [12, 4, 0, 0]], 0]);
+  assert.deepEqual(entry(estimate, 300), [300, 1, 7, 0, [[10, 3, 0, 0, 0], [12, 4, 0, 0, 4]], 0, [0, 0, 4, 0, 0]]);
 });
 
 test('variants of one base item aggregate, and changed listings count as anomalies', () => {
   const estimate = classify([
     [1, 400, 1, 500, 'LONG', false, 11], [2, 400, 1, 700, 'LONG', false, 12], [3, 400, 1, 800, 'LONG', false]
   ], [[3, 400, 1, 850, 'LONG', false]]);
-  assert.deepEqual(entry(estimate, 400), [400, 0, 2, 0, [[500, 1, 0, 0], [700, 1, 0, 0]], 0]);
+  assert.deepEqual(entry(estimate, 400), [400, 0, 2, 0, [[500, 1, 0, 0, 0], [700, 1, 0, 0, 0]], 0, [0, 0, 0, 0, 0]]);
   assert.equal(estimate.anomalies, 1);
 });
 
@@ -140,6 +141,7 @@ test('relist matching pairs removed units with cheaper new units, cheapest first
   assert.deepEqual(matchRelists([[10, 4]], []), [0]);
   // A cheap candidate cannot use supply priced above it; a dearer one can.
   assert.deepEqual(matchRelists([[10, 2], [30, 2]], [[20, 2]]), [0, 2]);
+  assert.deepEqual(relistMatch([[20, 5]], [[9, 3], [25, 4]]), { relisted: [3], remaining: [[25, 4]] });
 });
 
 test('a listing that could not expire and reappears cheaper counts as relisted', () => {
@@ -148,7 +150,8 @@ test('a listing that could not expire and reappears cheaper counts as relisted',
     [2, 700, 10, 60, 'VERY_LONG', true], // only 5 cheaper new units remain: 5 relisted, 5 sold
     [3, 700, 4, 40, 'LONG', true] // nothing new below 40: sold
   ], [[9, 700, 25, 45, 'VERY_LONG', true], [10, 700, 6, 70, 'VERY_LONG', true]]);
-  assert.deepEqual(entry(estimate, 700), [700, 1, 9, 0, [[40, 4, 0, 0], [50, 0, 0, 20], [60, 5, 0, 5]], 25]);
+  // The 6 new units at 70 are left after relists; they may be reposts of 4 + 2 sold units.
+  assert.deepEqual(entry(estimate, 700), [700, 1, 9, 0, [[40, 4, 0, 0, 0], [50, 0, 0, 20, 0], [60, 5, 0, 5, 0]], 25, [0, 0, 0, 6, 0]]);
 });
 
 test('equipment relists need the same variant, and expiries are never relisted', () => {
@@ -156,5 +159,17 @@ test('equipment relists need the same variant, and expiries are never relisted',
     [1, 800, 1, 900, 'LONG', false, 11], [2, 800, 1, 900, 'LONG', false, 12], [3, 800, 1, 900, 'SHORT', false, 11]
   ], [[4, 800, 1, 850, 'VERY_LONG', false, 11], [5, 800, 1, 850, 'VERY_LONG', false, 11]]);
   // Variant 11 relists one of its LONG listings; variant 12 has no new listing and sells.
-  assert.deepEqual(entry(estimate, 800), [800, 0, 1, 1, [[900, 1, 1, 1]], 1]);
+  // The SHORT equipment listing counts as expired but may have sold.
+  assert.deepEqual(entry(estimate, 800), [800, 0, 1, 1, [[900, 1, 1, 1, 0]], 1, [0, 0, 0, 0, 1]]);
+});
+
+test('a tie at the floor is tagged apart from sales below it, and same-price reposts are suspect', () => {
+  // Searing Gourd: a 3g listing stays whole while a 2-hour batch at 3g vanishes.
+  const gourd = classify([[1, 900, 4, 300, 'LONG', true], [2, 900, 142, 300, 'MEDIUM', true]], [[1, 900, 4, 300, 'LONG', true]]);
+  assert.deepEqual(entry(gourd, 900), [900, 1, 142, 0, [[300, 142, 0, 0, 142]], 0, [142, 0, 0, 0, 0]]);
+  // A LONG listing vanishes and the same quantity reappears at the same price.
+  const repost = classify([[1, 901, 10, 50, 'LONG', true]], [[2, 901, 10, 50, 'VERY_LONG', true]]);
+  assert.deepEqual(entry(repost, 901), [901, 1, 10, 0, [[50, 10, 0, 0, 0]], 0, [0, 0, 0, 10, 0]]);
+  const encoded = decodeEstimate(encodeEstimate(gourd));
+  assert.equal(encoded.ambiguity, 1);
 });

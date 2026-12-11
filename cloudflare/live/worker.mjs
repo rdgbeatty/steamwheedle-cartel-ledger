@@ -6,7 +6,7 @@ import { HISTORY_BATCH_HOURS } from '../../shared/market.mjs';
 import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
 import { COMMODITY_BOOKS_PATH, commodityQuery, selectCommodities } from './commodity-books.mjs';
-import { decodeEstimate, ESTIMATE_VERSION } from './sales-classifier.mjs';
+import { AMBIGUITY_TAGS, decodeEstimate, ESTIMATE_VERSION } from './sales-classifier.mjs';
 
 export { MarketCollector };
 
@@ -579,16 +579,20 @@ async function serveSales(p, env) {
   } catch {
     return historyJson({ error: 'Sales estimates are temporarily unavailable' }, 502);
   }
-  // Version 1 intervals predate the relist rule and report relisted as null.
+  // Version 1 intervals predate the relist rule and report relisted as null. Intervals
+  // with ambiguity tags report them as named units; older ones omit the field.
+  const tagged = (rows) => rows.some((row) => Array.isArray(row[6]))
+    ? Object.fromEntries(AMBIGUITY_TAGS.map((name, n) => [name, rows.reduce((sum, row) => sum + (row[6]?.[n] ?? 0), 0)])) : undefined;
   const intervals = estimates.map(({ hour, house, method, v, start, end, elapsed, anomalies, buckets, items }) => {
     const interval = { hour, house, method, version: v, superseded: v < ESTIMATE_VERSION, start, end, elapsed };
     if (item === null) {
       Object.assign(interval, { anomalies, buckets, items: items.length,
         sold: items.reduce((sum, row) => sum + row[2], 0), expired: items.reduce((sum, row) => sum + row[3], 0),
-        relisted: v < 2 ? null : items.reduce((sum, row) => sum + row[5], 0) });
+        relisted: v < 2 ? null : items.reduce((sum, row) => sum + row[5], 0), ambiguous: tagged(items) });
     } else {
       const row = items.find(([id]) => id === item);
-      interval.item = row ? { commodity: row[1] === 1, sold: row[2], expired: row[3], relisted: v < 2 ? null : row[5], levels: row[4] } : null;
+      interval.item = row ? { commodity: row[1] === 1, sold: row[2], expired: row[3], relisted: v < 2 ? null : row[5], levels: row[4],
+        ambiguous: tagged([row]) } : null;
     }
     return interval;
   });

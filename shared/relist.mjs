@@ -10,10 +10,16 @@
 // explains at most one removed unit, and only at a strictly lower price. Matching the
 // cheapest candidates first, against the cheapest new units, relists the most units.
 export function matchRelists(candidates, supply) {
+  return relistMatch(candidates, supply).relisted;
+}
+
+// The same matching, also returning the new units it did not use as [[unitAsk, units], ...]
+// ascending, for the classifier's repost-suspect tag.
+export function relistMatch(candidates, supply) {
   const relisted = new Array(candidates.length).fill(0);
-  if (!candidates.length || !supply.length) return relisted;
-  const order = candidates.map((_, index) => index).sort((a, b) => candidates[a][0] - candidates[b][0]);
   const fresh = supply.map(([price, units]) => [price, units]).sort((a, b) => a[0] - b[0]);
+  if (!candidates.length || !fresh.length) return { relisted, remaining: fresh };
+  const order = candidates.map((_, index) => index).sort((a, b) => candidates[a][0] - candidates[b][0]);
   let next = 0;
   for (const index of order) {
     const [price, units] = candidates[index];
@@ -26,5 +32,5 @@ export function matchRelists(candidates, supply) {
     }
     relisted[index] = units - need;
   }
-  return relisted;
+  return { relisted, remaining: fresh.filter(([, units]) => units > 0) };
 }

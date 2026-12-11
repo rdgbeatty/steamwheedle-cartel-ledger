@@ -7,7 +7,7 @@
 import { Buffer } from 'node:buffer';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { lowerFloor, NO_FLOOR, soldUnderFillOrder } from '../../shared/fill-order.mjs';
-import { matchRelists } from '../../shared/relist.mjs';
+import { relistMatch } from '../../shared/relist.mjs';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 export const LISTING_STATE_TTL = 24 * HOUR;
@@ -15,6 +15,13 @@ export const LISTING_STATE_PREFIX = 'listings-';
 // Version 2 adds relisted units. Version 1 counted cancel-and-repost as sold; readers
 // treat it as superseded.
 export const ESTIMATE_VERSION = 2;
+// Ambiguity tags, added without changing ESTIMATE_VERSION so version 2 intervals stay
+// current. Per item: [guessedTie, guessedBelow, guessedNoFloor, repostSuspect,
+// expiredMaybeSold]. Each level gains guessed units (the first three summed).
+// [Sales estimation rules](../../docs/sales-estimation-rules.md#ambiguity-tags)
+export const AMBIGUITY_VERSION = 1;
+export const AMBIGUITY_TAGS = ['guessedTie', 'guessedBelow', 'guessedNoFloor', 'repostSuspect', 'expiredMaybeSold'];
+const GUESSED_TIE = 0, GUESSED_BELOW = 1, GUESSED_NO_FLOOR = 2, REPOST_SUSPECT = 3, EXPIRED_MAYBE_SOLD = 4;
 const STATE_VERSION = 1;
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
 
@@ -112,12 +119,20 @@ export function classifyListings(previous, book, { house, times }) {
     if (!units) return;
     const itemId = previous.groups[previous.series[i]][0];
     let item = items.get(itemId);
-    if (!item) items.set(itemId, item = { commodity: previous.flags[i] >> 3 & 1, sold: 0, expired: 0, relisted: 0, levels: new Map() });
+    if (!item) items.set(itemId, item = { commodity: previous.flags[i] >> 3 & 1, sold: 0, expired: 0, relisted: 0, levels: new Map(), tags: [0, 0, 0, 0, 0] });
     const price = previous.prices[i];
     let level = item.levels.get(price);
-    if (!level) item.levels.set(price, level = [0, 0, 0]);
+    if (!level) item.levels.set(price, level = [0, 0, 0, 0]);
     level[outcome] += units;
     item[outcomes[outcome]] += units;
+    return item;
+  };
+  // Units recorded under a branch that cannot tell a purchase from another outcome.
+  const tag = (i, units, which) => {
+    if (!units) return;
+    const item = items.get(previous.groups[previous.series[i]][0]);
+    item.tags[which] += units;
+    if (which <= GUESSED_NO_FLOOR) item.levels.get(previous.prices[i])[3] += units;
   };
   const SOLD = 0, EXPIRED = 1, RELISTED = 2;
   // Listings that vanished before they could expire, by current group: sold or relisted.
@@ -153,11 +168,19 @@ export function classifyListings(previous, book, { house, times }) {
         removed.get(group).push(i);
       }
     } else if (kind) deferred.push(i);
-    else record(i, previous.quantities[i], EXPIRED);
+    else {
+      record(i, previous.quantities[i], EXPIRED);
+      tag(i, previous.quantities[i], EXPIRED_MAYBE_SOLD);
+    }
   }
+  // Removals that could have expired: the fill-order rule rules out sales above the floor,
+  // but at or below it a purchase and an expiry look the same. Tag every such sale.
   for (const i of deferred) {
     const group = groupMap[previous.series[i]];
-    record(i, previous.quantities[i], soldUnderFillOrder(previous.prices[i], group < 0 ? NO_FLOOR : floors[group]) ? SOLD : EXPIRED);
+    const floor = group < 0 ? NO_FLOOR : floors[group], price = previous.prices[i];
+    const sold = soldUnderFillOrder(price, floor);
+    record(i, previous.quantities[i], sold ? SOLD : EXPIRED);
+    if (sold) tag(i, previous.quantities[i], floor === NO_FLOOR ? GUESSED_NO_FLOOR : price === floor ? GUESSED_TIE : GUESSED_BELOW);
   }
   const supply = new Map();
   for (let i = 0; i < book.count; i++) {
@@ -165,22 +188,40 @@ export function classifyListings(previous, book, { house, times }) {
     if (seen[slot]) continue;
     buckets.fresh[book.flags[slot] >> 3 & 1][book.flags[slot] & 7]++;
     if (!book.total[slot] || !removed.has(book.series[slot])) continue;
+    // Fresh listings per group, for both the relist rule and the repost-suspect tag.
     if (!supply.has(book.series[slot])) supply.set(book.series[slot], []);
     supply.get(book.series[slot]).push([book.total[slot] / book.quantities[slot], book.quantities[slot]]);
   }
   for (const [group, indexes] of removed) {
-    const relisted = matchRelists(indexes.map((i) => [previous.prices[i], previous.quantities[i]]), supply.get(group) ?? []);
+    const { relisted, remaining: higher } = relistMatch(indexes.map((i) => [previous.prices[i], previous.quantities[i]]), supply.get(group) ?? []);
+    // New units the relist rule left unmatched, at the same or a higher price, may be the
+    // same seller reposting or repricing up. Matching runs from the cheapest removal; each
+    // new unit explains at most one removed unit. A real sale beside an unrelated new post
+    // is also tagged, so the tag is "at most".
+    const order = indexes.map((i, n) => [i, n]).sort(([a], [b]) => previous.prices[a] - previous.prices[b]);
+    const sold = new Map();
     indexes.forEach((i, n) => {
       record(i, relisted[n], RELISTED);
       record(i, previous.quantities[i] - relisted[n], SOLD);
+      sold.set(n, previous.quantities[i] - relisted[n]);
     });
+    for (const [i, n] of order) {
+      let left = sold.get(n);
+      for (const entry of higher) {
+        if (!left) break;
+        if (entry[0] < previous.prices[i] || !entry[1]) continue;
+        const take = Math.min(left, entry[1]);
+        entry[1] -= take; left -= take;
+        tag(i, take, REPOST_SUSPECT);
+      }
+    }
   }
 
   return {
-    v: ESTIMATE_VERSION, method: 'id', house, start: Math.min(...previous.times), end: Math.min(...times), elapsed,
-    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted], ...], relisted]
-    items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, relisted, levels }]) =>
-      [itemId, commodity, sold, expired, [...levels].sort(([a], [b]) => a - b).map(([price, counts]) => [price, ...counts]), relisted]),
+    v: ESTIMATE_VERSION, ambiguity: AMBIGUITY_VERSION, method: 'id', house, start: Math.min(...previous.times), end: Math.min(...times), elapsed,
+    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted, guessed], ...], relisted, tags]
+    items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, relisted, levels, tags }]) =>
+      [itemId, commodity, sold, expired, [...levels].sort(([a], [b]) => a - b).map(([price, counts]) => [price, ...counts]), relisted, tags]),
     buckets, anomalies
   };
 }
