@@ -1,0 +1,140 @@
+// Round trip with the Ledger Item Probe addon in the Forever game client.
+//   node tools/item-probe.mjs install   copy the addon and write its item list
+//   node tools/item-probe.mjs import    read the addon's saved results
+// The item list holds the auctioned items that Blizzard's Forever item API
+// does not return. See addon/LedgerItemProbe and docs/19-game-client-items.md.
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+const ADDON = 'LedgerItemProbe';
+const SOURCE = new URL(`../addon/${ADDON}/`, import.meta.url);
+const OUTPUT = new URL('../.wow-local/game-client-items.json', import.meta.url);
+const SNAPSHOT = 'https://gathering-ledger.gathering-ledger.workers.dev/api/snapshot';
+const client = process.env.WOW_FOREVER_DIR ?? '/mnt/c/Program Files (x86)/World of Warcraft/_forever_';
+
+// Parses the subset of Lua that SavedVariables files use: tables, strings,
+// numbers, booleans and nil, with [key] = value or positional entries.
+export function parseSavedVariables(text) {
+  let i = 0;
+  const fail = (message) => { throw new Error(`SavedVariables parse error at ${i}: ${message}`); };
+  const space = () => {
+    for (;;) {
+      while (/\s/.test(text[i] ?? '')) i++;
+      if (text.startsWith('--', i)) { while (i < text.length && text[i] !== '\n') i++; } else return;
+    }
+  };
+  const string = () => {
+    const quote = text[i++]; let out = '';
+    while (text[i] !== quote) {
+      if (i >= text.length) fail('unterminated string');
+      if (text[i] === '\\') {
+        const next = text[++i];
+        if (/\d/.test(next)) { const digits = /^\d{1,3}/.exec(text.slice(i))[0]; out += String.fromCharCode(Number(digits)); i += digits.length; continue; }
+        out += { n: '\n', t: '\t', r: '\r', '\n': '\n' }[next] ?? next; i++;
+      } else out += text[i++];
+    }
+    i++; return out;
+  };
+  const value = () => {
+    space();
+    const c = text[i];
+    if (c === '{') return table();
+    if (c === '"' || c === "'") return string();
+    const word = /^(true|false|nil|-?(?:0x[\da-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?))/i.exec(text.slice(i));
+    if (!word) fail('unexpected value');
+    i += word[0].length;
+    return word[0] === 'true' ? true : word[0] === 'false' ? false : word[0] === 'nil' ? null : Number(word[0]);
+  };
+  const table = () => {
+    i++; const entries = new Map(); let position = 1;
+    for (;;) {
+      space();
+      if (text[i] === '}') { i++; break; }
+      let key;
+      if (text[i] === '[') { i++; key = value(); space(); if (text[i++] !== ']') fail('expected ]'); space(); if (text[i++] !== '=') fail('expected ='); }
+      else {
+        const name = /^[A-Za-z_]\w*\s*=(?!=)/.exec(text.slice(i));
+        if (name) { key = name[0].replace(/\s*=$/, ''); i += name[0].length; } else key = position++;
+      }
+      entries.set(key, value());
+      space();
+      if (text[i] === ',' || text[i] === ';') i++;
+    }
+    const keys = [...entries.keys()];
+    if (keys.every((key, index) => key === index + 1)) return [...entries.values()];
+    return Object.fromEntries(entries);
+  };
+  const globals = {};
+  for (;;) {
+    space();
+    if (i >= text.length) return globals;
+    const name = /^[A-Za-z_]\w*/.exec(text.slice(i));
+    if (!name) fail('expected a global name');
+    i += name[0].length; space();
+    if (text[i++] !== '=') fail('expected =');
+    globals[name[0]] = value();
+  }
+}
+
+export function requestsLua(ids, generatedAt) {
+  const lines = [];
+  for (let index = 0; index < ids.length; index += 20) lines.push(`  ${ids.slice(index, index + 20).join(', ')},`);
+  return `-- Written by tools/item-probe.mjs. Items to read from the game client.\nLedgerItemProbeRequests = {\n generatedAt = "${generatedAt}",\n ids = {\n${lines.join('\n')}\n },\n}\n`;
+}
+
+// Keeps complete, well-formed entries only. Sell price 0 is valid: the item
+// cannot be sold to a vendor, so the Blackwater deposit is the minimum.
+export function importResults(db) {
+  const items = [];
+  for (const [key, entry] of Object.entries(db?.results ?? {})) {
+    const id = Number(key);
+    if (!Number.isSafeInteger(id) || id < 1 || typeof entry?.name !== 'string' || !entry.name) continue;
+    const integer = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    items.push({ id, name: entry.name, sellPrice: integer(entry.sellPrice), classId: integer(entry.classID), subclassId: integer(entry.subclassID),
+      quality: integer(entry.quality), requiredLevel: integer(entry.minLevel), stackSize: integer(entry.stackCount) });
+  }
+  items.sort((a, b) => a.id - b.id);
+  const missing = Array.isArray(db?.missing) ? db.missing.filter(Number.isSafeInteger) : [];
+  return { version: 1, source: 'game-client', build: Array.isArray(db?.build) ? db.build.slice(0, 2).join(' ') : null,
+    readAt: Number.isFinite(db?.completedAt) ? new Date(db.completedAt * 1000).toISOString() : null, items, missing };
+}
+
+async function install() {
+  const response = await fetch(SNAPSHOT, { headers: { 'accept-encoding': 'gzip' } });
+  if (!response.ok) throw new Error(`Snapshot request failed with HTTP ${response.status}.`);
+  const raw = Buffer.from(await response.arrayBuffer());
+  const body = JSON.parse((raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8'));
+  const snapshot = body.snapshot ?? body;
+  const ids = [...new Set(snapshot.rows.filter((row) => row.metadataSource === 'auction' || row.sellPrice == null).map((row) => row.id))].sort((a, b) => a - b);
+  const target = join(client, 'Interface', 'AddOns', ADDON);
+  await mkdir(target, { recursive: true });
+  for (const file of [`${ADDON}.toc`, `${ADDON}.lua`]) await copyFile(new URL(file, SOURCE), join(target, file));
+  await writeFile(join(target, 'Requests.lua'), requestsLua(ids, new Date().toISOString()));
+  console.log(`Installed ${ADDON} with ${ids.length} item IDs at ${target}.`);
+}
+
+async function savedVariablesFile() {
+  const accounts = join(client, 'WTF', 'Account');
+  const found = [];
+  for (const account of await readdir(accounts, { withFileTypes: true })) {
+    if (!account.isDirectory()) continue;
+    const file = join(accounts, account.name, 'SavedVariables', `${ADDON}.lua`);
+    try { found.push({ file, text: await readFile(file, 'utf8') }); } catch {}
+  }
+  if (found.length !== 1) throw new Error(found.length ? 'More than one account has probe results; set WOW_FOREVER_DIR or remove the stale copy.' : 'No probe results yet. Run /ledgerprobe in game, wait for "done", then /reload.');
+  return found[0];
+}
+
+async function importCommand() {
+  const { text } = await savedVariablesFile();
+  const result = importResults(parseSavedVariables(text).LedgerItemProbeDB);
+  await writeFile(OUTPUT, `${JSON.stringify(result, null, 1)}\n`);
+  const priced = result.items.filter((item) => item.sellPrice !== null).length;
+  console.log(`Read ${result.items.length} items (${priced} with a sell price), ${result.missing.length} without data, client ${result.build}. Wrote .wow-local/game-client-items.json.`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const command = process.argv[2];
+  await (command === 'install' ? install() : command === 'import' ? importCommand() : Promise.reject(new Error('Use install or import.')));
+}
