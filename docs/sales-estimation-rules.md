@@ -29,7 +29,7 @@ Since Dec. 11, 2026, each ID interval also records units that passed through a b
 - **`repostSuspect`** (sold, an upper bound): the listing could not have expired, and the same item reappeared at the same or a higher price. It may be a cancel-and-repost or a reprice up. Only new units the relist rule left unmatched are used. A real sale beside an unrelated new post is also tagged.
 - **`expiredMaybeSold`** (expired): equipment that could have expired. It may have been bought.
 
-Partial fills are never tagged. A cancellation with no repost cannot be detected. The archive estimator has no tags: every archive sale is inferred.
+[Check-back plan](sales-estimate-checkback.md). Partial fills are never tagged. A cancellation with no repost cannot be detected. The archive estimator has no tags: every archive sale is inferred.
 
 ## Records
 

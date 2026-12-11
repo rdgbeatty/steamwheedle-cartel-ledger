@@ -91,7 +91,7 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 
 - **2027-03-10:** Retire the temporary archive sales estimator: delete `shared/archive-sales.mjs`, the collector's `backfillSales` and `/api/collector/backfill`, and the **archive** method badge. The auction-ID classifier started on 2026-12-10. [Archive estimator](docs/alliance-neutral-score-spec.md#archive-estimator-temporary)
 - After the ID-based sales classifier ships, build [neutral route activity](docs/neutral-route-activity.md).
-- Decide how Alliance → Neutral should treat Horde price spikes versus steady trades. [Deferred items](docs/alliance-neutral-score-spec.md#deferred)
+- **From 2026-12-14:** Check the sales estimates' ambiguity tags against outside sites and the Searing Gourd and Small Egg backtests, then bring the rule for sales that may have expired to the owner. [Check-back](docs/sales-estimate-checkback.md)
 - Investigate Cloudflare backups and rehearse a restore of market books and their expiring keys while preserving the retention policy.
 
 ## Validation and limitations
