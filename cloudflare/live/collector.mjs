@@ -7,6 +7,8 @@ import { collectCatalog } from '../../src/catalog.mjs';
 import { FACTIONS, mergeRows } from '../../src/market.mjs';
 import { US_PVP } from '../../shared/market.mjs';
 import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
+import { ARCHIVE_METHOD, backfillArchiveSales } from '../../shared/archive-sales.mjs';
+import { selectCommodities } from './commodity-books.mjs';
 import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs';
 import { classifyListings, decodeListingState, encodeEstimate, encodeListingState, feedTimes, intervalProblem,
   LISTING_STATE_PREFIX, listingStateExpiry } from './sales-classifier.mjs';
@@ -162,6 +164,38 @@ export class MarketCollector extends DurableObject {
     const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(estimate.end / DAY));
     await day.writeSales({ house, method: 'id', start: estimate.start, end: estimate.end }, encodeEstimate(estimate));
     return 'estimated';
+  }
+
+  // TEMPORARY: retire with shared/archive-sales.mjs on 2027-03-10. Reads archived books
+  // only and makes no Blizzard calls. Each call handles one bounded batch of hours.
+  async backfillSales({ from, to }) {
+    if (this.running) return { status: 'busy' };
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from > to || to >= Math.floor(Date.now() / HOUR))
+      return { error: 'Invalid hour range' };
+    this.running = true;
+    try {
+      const houses = Object.values(US_PVP.houses);
+      const selection = await selectCommodities(null, this.env.EXPIRY, houses);
+      if (!selection?.items) return { error: 'The current commodity list is unavailable.' };
+      const day = (hour) => this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(hour / 24));
+      const starts = {};
+      for (let d = Math.floor(from / 24); d <= Math.floor(Date.now() / DAY); d++) {
+        for (const [house, start] of Object.entries(await day(d * 24).classifierStarts()))
+          starts[house] = Math.min(starts[house] ?? Infinity, start);
+      }
+      const report = await backfillArchiveSales({ from, to }, {
+        houses,
+        classifierStart: (house) => starts[house] ?? null,
+        readBook: (house, hour) => day(hour).archiveBook(house, hour, selection.items),
+        write: (house, estimate) => day(Math.floor(estimate.end / HOUR))
+          .writeSales({ house, method: ARCHIVE_METHOD, start: estimate.start, end: estimate.end }, encodeEstimate(estimate))
+      });
+      return { status: 'backfilled', from, to, houses: report };
+    } catch (error) {
+      return { error: error.message.startsWith('Backfill at most') ? error.message : 'Backfill failed.' };
+    } finally {
+      this.running = false;
+    }
   }
 
   async spreadPersistence(houses, frames) {

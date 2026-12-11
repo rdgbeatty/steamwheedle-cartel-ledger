@@ -17,6 +17,8 @@ export function itemMetadata(data) {
   const category = classId === 7 ? subclassId === 9 ? 'Herbs' : subclassId === 7 && /\bore$/i.test(name) ? 'Ores' : subcategory || itemClass : itemClass;
   return { id, name: name || `Item #${id}`, category, itemClass, subcategory,
     classId: hasClass ? classId : null, subclassId: hasSubclass ? subclassId : null,
+    // Vendor sell price in copper per unit; it sets the Blackwater deposit. Null when absent.
+    sellPrice: Number.isSafeInteger(data.sell_price) && data.sell_price >= 0 ? data.sell_price : null,
     metadataMissing: !name || !hasClass || !hasSubclass, metadataSource: 'catalog' };
 }
 

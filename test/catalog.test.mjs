@@ -83,3 +83,12 @@ test('discovery fails closed when a fixed PvP house is missing or has the wrong 
     await assert.rejects(discoverHouses(api), /expected PvP/);
   }
 });
+
+test('catalog metadata keeps the vendor sell price for Blackwater deposits', async () => {
+  const { itemMetadata, unknownItem } = await import('../shared/items.mjs');
+  assert.equal(itemMetadata({ ...item(13755, 'Raw Winter Squid', 8, 0), sell_price: 7 }).sellPrice, 7);
+  assert.equal(itemMetadata({ ...item(1, 'No Vendor', 8, 0), sell_price: 0 }).sellPrice, 0);
+  assert.equal(itemMetadata(item(2, 'Unpriced', 8, 0)).sellPrice, null);
+  assert.equal(itemMetadata({ ...item(3, 'Bad', 8, 0), sell_price: -1 }).sellPrice, null);
+  assert.equal(unknownItem(4).sellPrice, null);
+});

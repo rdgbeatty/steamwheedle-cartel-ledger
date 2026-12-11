@@ -96,6 +96,26 @@ export class BookDay extends DurableObject {
       return { stored: true };
     });
   }
+  // Earliest auction-ID interval start per house in this day, for the archive backfill.
+  classifierStarts() {
+    if (!this.hasSales()) return {};
+    return Object.fromEntries(this.sql.exec("SELECT house, min(start) AS start FROM sales WHERE method='id' GROUP BY house")
+      .toArray().map(({ house, start }) => [house, start]));
+  }
+  // One house-hour's commodity ladders for the temporary archive estimator.
+  async archiveBook(house, hour, items) {
+    if (!this.hasPublications() || hour <= hourNow() - 2160) return null;
+    const publication = this.sql.exec('SELECT hour,house,source,version FROM publications WHERE hour=? AND house=?', hour, house).toArray()[0];
+    if (!publication) return null;
+    const byShard = new Map();
+    for (const item of items) {
+      if (!byShard.has(item % SHARDS)) byShard.set(item % SHARDS, new Set());
+      byShard.get(item % SHARDS).add(item);
+    }
+    await this.loadKeys([hour]);
+    if (!this.keys.has(hour)) throw Error('Publication key temporarily unavailable.');
+    return { source: publication.source, books: await this.readCommodityDepth(publication, byShard) };
+  }
   async readSales(from, to, house = null) {
     if (!this.hasSales()) return [];
     const rows = this.sql.exec(
@@ -558,6 +578,10 @@ export default {
       return json(result, ['incomplete', 'failed', 'credentials-required'].includes(result.status) ? 502 : 200);
     }
     if (action === 'snapshot') return control.fetch(request);
+    if (action === 'backfill') {
+      const result = await collector(env).backfillSales({ from: Number(p.get('from')), to: Number(p.get('to')) });
+      return json(result, result.error ? 400 : 200);
+    }
     const house = Number(p.get('house'));
     if (!HOUSES.includes(house)) return json({ error: 'Unknown house' }, 400);
     if (action === 'upload') return dayStub(env, Math.floor(Number(p.get('source')) / HOUR)).fetch(request);

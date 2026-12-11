@@ -281,6 +281,15 @@ test('Workers replay streams books, commits history and preserves the last good 
     [[110, 15, 0], [113, 15, 0], [116, 15, 0]]);
   assert.equal(summary.intervals[0].buckets.missing[1][1], 1);
   assert.equal((await fetch('/api/sales?from=0&to=1')).status, 400);
+
+  // The temporary archive backfill fills only hours before the classifier's first interval.
+  const backfill = (from, to) => fetch(`/api/collector/backfill?from=${from}&to=${to}`,
+    { method: 'POST', headers: { authorization: 'Bearer ' + ingest } });
+  const filled = await (await backfill(hour, salesHour)).json();
+  assert.deepEqual(filled.houses[113], { written: 1, gaps: 1, classified: 1 });
+  const archiveSales = await (await fetch(`/api/sales?house=113&from=${hour}&to=${salesHour}`)).json();
+  assert.deepEqual(archiveSales.intervals.map(({ hour, method }) => [hour, method]), [[hour + 1, 'archive'], [salesHour, 'id']]);
+  assert.equal((await backfill(hour, hour + 24)).status, 400);
   assert.equal(tokens, 8);
   await tick(2, 10);
   assert.equal(tokens, 8);

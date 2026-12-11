@@ -71,7 +71,8 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 
 ## To do
 
-- Implement the [Alliance → Neutral trade score](docs/alliance-neutral-score-spec.md), including sales estimates from auction IDs and the archive.
+- Implement the [Alliance → Neutral trade score](docs/alliance-neutral-score-spec.md). The ID classifier, vendor values and archive backfill are built; the snapshot fields and Pages table remain.
+- **2027-03-10:** Retire the temporary archive sales estimator: delete `shared/archive-sales.mjs`, the collector's `backfillSales` and `/api/collector/backfill`, and the **archive** method badge. The auction-ID classifier started on 2026-12-10. [Archive estimator](docs/alliance-neutral-score-spec.md#archive-estimator-temporary)
 - After the ID-based sales classifier ships, build [neutral route activity](docs/neutral-route-activity.md).
 - Decide how Alliance → Neutral should treat Horde price spikes versus steady trades. [Deferred items](docs/alliance-neutral-score-spec.md#deferred)
 - Investigate Cloudflare backups and rehearse a restore of market books and their expiring keys while preserving the retention policy.
