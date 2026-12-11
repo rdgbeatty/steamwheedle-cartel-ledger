@@ -26,3 +26,7 @@
 - Blizzard controls community-benefit/unfair-advantage decisions and can revoke access. Its broad app license and indemnity deserve attention before wider distribution.
 
 Terms, caveats and sources: [Blizzard API reference](docs/05-blizzard-api-terms.md).
+
+# Sales estimates
+
+- Read [Sales estimation rules](docs/sales-estimation-rules.md) before changing the sales classifier, archive estimator, relist or fill-order rules, or using sold or relisted counts. Relisted units are an upper bound and sold units a lower bound.
