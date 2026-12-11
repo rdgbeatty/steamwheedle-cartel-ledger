@@ -34,3 +34,37 @@ export function pageRows(rows, requested = 1, size = 100) {
   const start = (page - 1) * size;
   return { rows: rows.slice(start, start + size), page, pages, total: rows.length, start: rows.length ? start + 1 : 0, end: Math.min(start + size, rows.length) };
 }
+
+// Adds items read from the Forever game client (docs/19-game-client-items.md)
+// for IDs the catalog lacks, and fills missing catalog sell prices. Class and
+// subclass names come from catalog items with the same IDs.
+export const GAME_CLIENT_SOURCE = 'game-client';
+export function withGameClientItems(catalog, data) {
+  if (!data?.items?.length) return catalog;
+  const index = Object.fromEntries((data.columns ?? []).map((column, i) => [column, i]));
+  const names = new Map();
+  for (const item of catalog.items) {
+    if (item.classId !== null && item.itemClass !== 'Unknown') names.set(`${item.classId}`, item.itemClass);
+    if (item.classId !== null && item.subclassId !== null && item.subcategory) names.set(`${item.classId}:${item.subclassId}`, item.subcategory);
+  }
+  const items = catalog.items.map((item) => ({ ...item }));
+  const known = new Map(items.map((item) => [item.id, item]));
+  let added = 0, priced = 0;
+  for (const row of data.items) {
+    const [id, name, sellPrice, classId, subclassId] = ['id', 'name', 'sellPrice', 'classId', 'subclassId'].map((column) => row[index[column]]);
+    const existing = known.get(id);
+    if (existing) {
+      if (existing.sellPrice === null && Number.isSafeInteger(sellPrice) && sellPrice >= 0) { existing.sellPrice = sellPrice; priced++; }
+      continue;
+    }
+    const item = itemMetadata({ id, name, sell_price: sellPrice,
+      item_class: Number.isSafeInteger(classId) ? { id: classId, name: names.get(`${classId}`) ?? '' } : undefined,
+      item_subclass: Number.isSafeInteger(subclassId) ? { id: subclassId, name: names.get(`${classId}:${subclassId}`) ?? '' } : undefined });
+    items.push({ ...item, metadataSource: GAME_CLIENT_SOURCE });
+    added++;
+  }
+  if (!added && !priced) return catalog;
+  items.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  return { ...catalog, items, gameClient: { build: data.build, readAt: data.readAt, added, priced },
+    coverage: `${catalog.coverage} ${added.toLocaleString('en-US')} items Blizzard's API omits were read from the Forever game client (build ${data.build}).` };
+}

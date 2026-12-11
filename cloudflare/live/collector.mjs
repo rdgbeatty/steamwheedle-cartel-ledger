@@ -6,6 +6,8 @@ import { BudgetError } from '../../src/request-budget.mjs';
 import { collectCatalog } from '../../src/catalog.mjs';
 import { FACTIONS, mergeRows } from '../../src/market.mjs';
 import { US_PVP } from '../../shared/market.mjs';
+import { withGameClientItems } from '../../shared/items.mjs';
+import GAME_CLIENT_ITEMS from '../../shared/game-client-items.json' with { type: 'json' };
 import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { ARCHIVE_METHOD, backfillArchiveSales } from '../../shared/archive-sales.mjs';
 import { selectCommodities } from './commodity-books.mjs';
@@ -112,8 +114,12 @@ export class MarketCollector extends DurableObject {
           expiration: Math.floor((Date.parse(catalog.retainedAt) + RETENTION) / 1000)
         });
       }
+      // Items Blizzard's API omits come from the game client (ADR 19). They are
+      // merged after the KV cache, which holds only API data.
+      catalog = withGameClientItems(catalog, GAME_CLIENT_ITEMS);
+      const catalogVersion = `${catalog.generatedAt}|${GAME_CLIENT_ITEMS.readAt}`;
       const versions = FACTIONS.map((name) => houses[name].version);
-      if (!force && previous?.catalog === catalog.generatedAt &&
+      if (!force && previous?.catalog === catalogVersion &&
           versions.every((version, index) => version === previous.versions[index]))
         return { status: 'unchanged', requests: client.requests, ...(Object.keys(sales).length ? { sales } : {}) };
       phase = 'read-history';
@@ -136,7 +142,7 @@ export class MarketCollector extends DurableObject {
       });
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
-      await this.ctx.storage.put('published', { catalog: catalog.generatedAt, versions });
+      await this.ctx.storage.put('published', { catalog: catalogVersion, versions });
       return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, salesRead };
     } catch (error) {
       if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
@@ -361,7 +367,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
         }
       }
       const info = {
-        scope: catalog.scope, count, metadataCount: catalog.items.length, unknownCount,
+        scope: catalog.scope, count, metadataCount: catalog.items.length, unknownCount, ...(catalog.gameClient ? { gameClient: catalog.gameClient } : {}),
         coverage: catalog.coverage, warnings: catalog.warnings, generatedAt: catalog.generatedAt, retainedAt: catalog.retainedAt
       };
       const warnings = [...catalog.warnings];

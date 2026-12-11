@@ -112,6 +112,7 @@ function itemCell(row) {
     cell.append(node('span', 'Name unavailable in Forever API', 'metadata-missing'));
     details.push('Auction prices are available, but Forever static item data has no name for this ID. This does not mean the item is absent from the market.');
   }
+  if (row.metadataSource === 'game-client') details.push('Name and vendor value read from the Forever game client: Blizzard\'s item API has no record of this item.');
   if (row.variant) details.push(`Variant: ${row.variant}`);
   if (details.length) cell.title = details.join('\n');
   return cell;
@@ -347,7 +348,8 @@ function showTrade(row) {
   const sales = s.sales;
   const salesText = sales ? `Horde sales: ${sales.perHour.toFixed(2)} units/hour over ${sales.hours} covered hours of the last 7 days (${methodLabels[sales.method] ?? sales.method}). Sold counts are lower bounds.` : 'Horde sales: no estimate in the last 7 days.';
   const capText = s.cap === undefined ? '' : ` Batch cap: ${count.format(s.cap)} units, 8 hours of estimated Horde sales.`;
-  const depositText = s.deposit === null ? ' Deposit unknown: this item has no vendor value.' : ` Deposit source: community measurement, not confirmed by Blizzard (${DEPOSIT_SOURCE}).`;
+  const vendorText = row.metadataSource === 'game-client' ? ' Vendor value from the Forever game client.' : '';
+  const depositText = s.deposit === null ? ' Deposit unknown: this item has no vendor value.' : ` Deposit source: community measurement, not confirmed by Blizzard (${DEPOSIT_SOURCE}).${vendorText}`;
   $('trade-detail').textContent = `${salesText}${capText} Misses (k): ${settings.misses}. Price drop (x): ${percent.format(settings.drop)}.${depositText} After a miss, the units return to Alliance and sell near cost with its 5% cut.`;
   $('trade-dialog').showModal();
 }

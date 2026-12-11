@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectCatalog, discoverHouses } from '../src/catalog.mjs';
 import { item, fakeClient } from './fixtures.mjs';
+import { itemMetadata } from '../shared/items.mjs';
 
 test('catalog includes all classes and trade goods without per-item metadata requests', async () => {
   const api = fakeClient();
@@ -91,4 +92,23 @@ test('catalog metadata keeps the vendor sell price for Blackwater deposits', asy
   assert.equal(itemMetadata(item(2, 'Unpriced', 8, 0)).sellPrice, null);
   assert.equal(itemMetadata({ ...item(3, 'Bad', 8, 0), sell_price: -1 }).sellPrice, null);
   assert.equal(unknownItem(4).sellPrice, null);
+});
+
+test('game-client items fill catalog gaps with catalog class names and keep API records', async () => {
+  const { withGameClientItems } = await import('../shared/items.mjs');
+  const catalog = { coverage: 'API.', items: [
+    { ...itemMetadata({ id: 1, name: 'Known Gloves', item_class: { id: 4, name: 'Armor' }, item_subclass: { id: 2, name: 'Leather' }, sell_price: 10 }) },
+    { ...itemMetadata({ id: 2, name: 'Unpriced', item_class: { id: 7, name: 'Trade Goods' }, item_subclass: { id: 5, name: 'Cloth' } }) }] };
+  const data = { build: '1.60.1 71346', readAt: '2026-12-11T15:43:38.000Z', columns: ['id', 'name', 'sellPrice', 'classId', 'subclassId'],
+    items: [[1, 'Other Name', 99, 4, 2], [2, 'Unpriced', 7, 7, 5], [16712, 'Shadowcraft Gloves', 11937, 4, 2], [9, 'Odd', 0, 15, 9]] };
+  const merged = withGameClientItems(catalog, data);
+  const byId = new Map(merged.items.map((item) => [item.id, item]));
+  assert.equal(byId.get(1).name, 'Known Gloves'); assert.equal(byId.get(1).sellPrice, 10);
+  assert.equal(byId.get(2).sellPrice, 7);
+  assert.deepEqual([byId.get(16712).name, byId.get(16712).category, byId.get(16712).subcategory, byId.get(16712).sellPrice, byId.get(16712).metadataSource],
+    ['Shadowcraft Gloves', 'Armor', 'Leather', 11937, 'game-client']);
+  assert.equal(byId.get(9).sellPrice, 0); assert.equal(byId.get(9).itemClass, 'Miscellaneous');
+  assert.deepEqual(merged.gameClient, { build: '1.60.1 71346', readAt: '2026-12-11T15:43:38.000Z', added: 2, priced: 1 });
+  assert.match(merged.coverage, /2 items Blizzard's API omits were read from the Forever game client/);
+  assert.equal(catalog.items.length, 2); assert.equal(catalog.items[1].sellPrice, null); // The cached catalog is unchanged.
 });

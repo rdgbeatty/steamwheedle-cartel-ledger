@@ -157,7 +157,8 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.deepEqual(snapshot.spreadPersistence.routes.market.counts[spreadKey], [1, 100, 200]);
   assert.deepEqual(snapshot.spreadPersistence.routes.resale.counts[spreadKey], [1, 50, 100]);
   assert.equal(snapshot.rows.length, result.rows);
-  assert.equal(snapshot.catalog.metadataCount, 1);
+  assert.equal(snapshot.catalog.metadataCount, 1 + snapshot.catalog.gameClient.added); // One API item plus the game-client items.
+  assert.equal(snapshot.catalog.gameClient.build, '1.60.1 71346');
   assert.equal(snapshot.retainedAt, new Date(source).toISOString());
   assert.equal(snapshot.rows.find(({ key }) => key === '1:').name, 'Fixture Herb');
   // Score fields: Alliance levels stop below 0.8075 × the Horde 5th-percentile ask.

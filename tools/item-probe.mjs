@@ -3,13 +3,14 @@
 //   node tools/item-probe.mjs import    read the addon's saved results
 // The item list holds the auctioned items that Blizzard's Forever item API
 // does not return. See addon/LedgerItemProbe and docs/19-game-client-items.md.
+// The imported file is committed and merged into the catalog by the Worker.
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 const ADDON = 'LedgerItemProbe';
 const SOURCE = new URL(`../addon/${ADDON}/`, import.meta.url);
-const OUTPUT = new URL('../.wow-local/game-client-items.json', import.meta.url);
+const OUTPUT = new URL('../shared/game-client-items.json', import.meta.url);
 const SNAPSHOT = 'https://gathering-ledger.gathering-ledger.workers.dev/api/snapshot';
 const client = process.env.WOW_FOREVER_DIR ?? '/mnt/c/Program Files (x86)/World of Warcraft/_forever_';
 
@@ -84,7 +85,7 @@ export function requestsLua(ids, generatedAt) {
 }
 
 // Keeps complete, well-formed entries only. Sell price 0 is valid: the item
-// cannot be sold to a vendor, so the Blackwater deposit is the minimum.
+// cannot be sold to a vendor. Only static item data is kept: no player data.
 export function importResults(db) {
   const items = [];
   for (const [key, entry] of Object.entries(db?.results ?? {})) {
@@ -98,6 +99,14 @@ export function importResults(db) {
   const missing = Array.isArray(db?.missing) ? db.missing.filter(Number.isSafeInteger) : [];
   return { version: 1, source: 'game-client', build: Array.isArray(db?.build) ? db.build.slice(0, 2).join(' ') : null,
     readAt: Number.isFinite(db?.completedAt) ? new Date(db.completedAt * 1000).toISOString() : null, items, missing };
+}
+
+// The committed file keeps the fields the catalog uses, one item per line.
+export const DATA_COLUMNS = ['id', 'name', 'sellPrice', 'classId', 'subclassId'];
+export function dataFile(result) {
+  const rows = result.items.map((item) => JSON.stringify(DATA_COLUMNS.map((column) => item[column])));
+  return `{"version":1,"source":"game-client","build":${JSON.stringify(result.build)},"readAt":${JSON.stringify(result.readAt)},` +
+    `"columns":${JSON.stringify(DATA_COLUMNS)},"items":[\n${rows.join(',\n')}\n]}\n`;
 }
 
 async function install() {
@@ -129,9 +138,9 @@ async function savedVariablesFile() {
 async function importCommand() {
   const { text } = await savedVariablesFile();
   const result = importResults(parseSavedVariables(text).LedgerItemProbeDB);
-  await writeFile(OUTPUT, `${JSON.stringify(result, null, 1)}\n`);
+  await writeFile(OUTPUT, dataFile(result));
   const priced = result.items.filter((item) => item.sellPrice !== null).length;
-  console.log(`Read ${result.items.length} items (${priced} with a sell price), ${result.missing.length} without data, client ${result.build}. Wrote .wow-local/game-client-items.json.`);
+  console.log(`Read ${result.items.length} items (${priced} with a sell price), ${result.missing.length} without data, client ${result.build}. Wrote shared/game-client-items.json.`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
