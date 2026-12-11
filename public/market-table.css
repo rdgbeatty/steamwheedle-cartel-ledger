@@ -131,3 +131,5 @@ footer { margin-top: 18px; padding-top: 12px; }
 .cushion .pip-label { margin-left: 5px; font-size: 10px; color: #91a49c; }
 .method-archive, .method-both { color: #d3ca97; }
 .dialog-subhead { font-size: 12px; font-weight: 600; color: #c2cec8; margin: 18px 0 8px; }
+.spike-badge { display: inline-block; margin-left: 8px; padding: 2px 6px; border: 1px solid #85544a; border-radius: 3px; color: var(--red); font-size: 9px; font-weight: 700; letter-spacing: 0.6px; vertical-align: middle; cursor: help; }
+.usual-price { color: #d3ca97; }

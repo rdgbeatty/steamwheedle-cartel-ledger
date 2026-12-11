@@ -62,7 +62,16 @@ The table shows the batch with its Alliance cost, the neutral list price *N*, bo
 - **No estimated Horde sales:** the batch cap is zero. These rows are excluded and counted in the summary line.
 - **Deposit unknown:** the item has no vendor value. These rows are scored at 0 misses and hidden above 0.
 
-**Trade filters** keep categories, search, Alliance price below Horde, minimum profit per unit and a **minimum score** (1g by default). **Profitable observations** serves as the steady-trade screen until the spike-versus-steady decision is made. Scores use minimum-buyout ladders, so this tab has no price-basis selector. [Trade screening decision](docs/04-alliance-neutral-strategy.md)
+**Spike rules** guard against Horde asks that nobody pays. Thin Horde books often list a few overpriced units, which used to top the table. The dropdown offers four settings:
+
+- **Usual price + sales at price** (default) applies both rules below.
+- **Usual price only** sets H to the lower of the current 5% ask and the usual price. The usual price is the median of the last 14 complete days' median hourly Horde minimum.
+- **Sales at price only** caps the batch at Horde units sold in 8 hours at or above the Horde trader's break-even, N / 0.95. Sold units are a lower bound, so this rule is strict.
+- **None** scores the current ask.
+
+When the usual-price rule is off, the usual price appears under the Horde ask. A **SPIKE?** badge marks rows whose ask is more than 1.5× the usual price, or where no Horde sale in 7 days reached the needed price. Its tooltip gives the reason.
+
+**Trade filters** keep categories, search, Alliance price below Horde, minimum profit per unit and a **minimum score** (1g by default). **Profitable observations** remains available as a second steady-trade screen. Scores use minimum-buyout ladders, so this tab has no price-basis selector. [Trade screening decision](docs/04-alliance-neutral-strategy.md)
 
 The catalog queries **Forever's static item search across all classes**. Live exploration found that an unfiltered search returns 1,000 results with `resultCountCapped: true` despite `pageCount: 1`. Collection therefore traverses ascending item-ID ranges (`orderby=id`, `id=[lastId+1,]`, 1,000 results/request), rather than treating the first page as complete. Repeated or unordered IDs, malformed responses and range failures abort catalog publication. No per-item metadata request or Retail/Classic fallback is used. Names ending in **Ore** receive the Ores filter label, but naming/category rules never exclude items. Bars, stones, other trade goods and all other classes are included.
 

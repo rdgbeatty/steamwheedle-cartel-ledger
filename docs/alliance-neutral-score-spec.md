@@ -14,7 +14,12 @@ Rank each opportunity by the gold the owner would make from **one 8-hour Blackwa
 - **Batch size** is the smaller of the profitable Alliance stock and **8 hours of estimated Horde sales**. Neutral sales do not size the batch, because trading into inactive markets is part of the strategy.
 - **Misses slider** from 0 to 5, shown with the trade's miss cushion.
 - **Horde price** uses a quantity percentile of the Horde book, not a fixed unit depth, so it works for both thin and liquid items.
-- **Spikes versus steady trades** is deferred. Version 1 does not filter Horde price spikes.
+- **Spike rules** (owner decision, Dec. 11, 2026). A dropdown selects *usual price + sales at price* (default), *usual price only*, *sales at price only* or *none*.
+  - *Usual price:* H becomes the lower of the current 5% ask and the usual price, the median of the last 14 complete days' median hourly Horde minimum buyout.
+  - *Sales at price:* the batch cap counts only Horde units sold at or above the Horde trader's break-even, N / 0.95.
+  - The usual price is shown beside the Horde ask whenever the usual-price rule is off.
+  - A **SPIKE?** badge marks rows whose ask is above 1.5× the usual price, or where no Horde sale in 7 days reached the break-even for a post at the Alliance minimum.
+  - Per-item typical price moves in place of the fixed price drop are deferred.
 - **Sales estimation** uses an auction-ID classifier for new hours and an archive estimator only for earlier hours. Keep the archive estimator separate so it can be deleted within 90 days of the classifier's start.
 - **Retention.** Retain hourly sales estimates for 90 days, like the market books. Keep auction IDs and time-left values only until the next feed has been compared, for 24 hours at most. They must never remain in any copy for more than 30 days. [Retention decision](05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
 - **Unknown vendor value.** Show "Deposit unknown". The row stays visible at zero misses and is hidden when the misses slider is above zero. The owner will review the gap once the site is live.
@@ -168,7 +173,7 @@ For production Worker changes, follow [AGENTS.md](../AGENTS.md): commit the veri
 
 ## Deferred
 
-- **Spike versus steady toggle.** Sometimes the owner sells into a temporary Horde shortage and sometimes wants steady trades. Candidates are a current-versus-trailing-median Horde price and per-item typical 8-hour price moves in place of the fixed price drop. Spike trades should stay visible, labeled as riskier, rather than being filtered out.
+- **Typical price moves.** Per-item typical 8-hour Horde price moves could replace the fixed price drop. The owner deferred this on Dec. 11, 2026, after choosing the spike rules above.
 - **Neutral route activity.** This depends on the ID classifier running on house 116. [Proposal](neutral-route-activity.md)
 - **2-hour and 8-hour posts compared** from ID data, as a check on the owner's choice of 8 hours.
 - **Owner's own outcomes.** Import the owner's sold and expired posts to calibrate the estimates.

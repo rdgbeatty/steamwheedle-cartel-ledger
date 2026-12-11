@@ -56,7 +56,7 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFi
   elements['resale-min-volume'].value = '1000';
   elements['browser-basis'].value = 'minBuyout'; elements['browser-listed'].checked = true;
   elements['min-unit-profit'].value = '0'; elements['min-score'].value = '0'; elements['alliance-cheaper'].checked = true;
-  Object.assign(elements['score-share'], { value: '50' }); Object.assign(elements['score-misses'], { value: '1' }); Object.assign(elements['score-drop'], { value: '10' });
+  Object.assign(elements['score-share'], { value: '50' }); Object.assign(elements['score-misses'], { value: '1' }); Object.assign(elements['score-drop'], { value: '10' }); Object.assign(elements['spike-rule'], { value: 'both' });
   elements['history-depth-house'].value = '110';
   Object.assign(elements['history-cycle-period'], { min: '1', max: '168' });
   const buttons = [...html.matchAll(/data-sort="([^"]+)"/g)].map((match) => {
@@ -404,6 +404,44 @@ test('the score table sizes one 8-hour post with share, misses and price-drop co
     assert.match(elements.rows.children[1].textContent, /Copper Bar.*Sales unknown/);
     assert.match(elements['row-count'].textContent, /1 trade · 1 with sales unknown · 1 excluded: no estimated Horde sales/);
     assert.equal(calls.length, before + 2); // Only the two snapshot refreshes.
+  });
+});
+
+test('the spike rule dropdown applies the usual price and sales at price, and flags suspected spikes', async () => {
+  const initialSnapshot = marketSnapshotFixture();
+  const peace = initialSnapshot.rows.find((row) => row.id === 2447);
+  peace.hordeUsual = { price: 50, days: 14 }; // The 90c Horde ask is 1.8× its usual price.
+  peace.hordeSales.soldLevels = [[95, 1000]]; // 1,000 sold at 95c in 168 hours: 47 in 8 hours.
+  await withUI({ initialSnapshot }, async ({ elements }) => {
+    await elements['market-tab'].trigger();
+    const rule = (value) => { elements['spike-rule'].value = value; return elements['spike-rule'].trigger('input'); };
+    // Both rules by default: at the 50c usual price, no Alliance unit adds to the score.
+    assert.equal(elements.rows.children.length, 0);
+    assert.equal(elements['score-notice'].hidden, true);
+    await rule('none');
+    assert.equal(elements.rows.children.length, 1);
+    const row = elements.rows.children[0];
+    assert.match(row.children[2].textContent, /99 units/);
+    const badge = row.children[1].children[1];
+    assert.equal(badge.textContent, 'SPIKE?');
+    assert.match(badge.title, /1\.8× its usual price/);
+    assert.match(row.children[7].textContent, /90c.*usual 50c/);
+    assert.match(elements['row-count'].textContent, /^1 trade · 1 suspected spike$/);
+    await rule('sales');
+    assert.match(elements.rows.children[0].children[2].textContent, /47 units/);
+    assert.match(elements.rows.children[0].children[8].textContent, /47 at ≥ 73c.*99 at any price/);
+    await elements.rows.children[0].children[1].children.at(-1).trigger();
+    assert.match(elements['trade-detail'].textContent, /Batch cap: 47 units, 8 hours of Horde sales at or above the Horde trader's break-even N \/ 0\.95 = 73c \(99 at any price\)\. Spike rules: sales at price\. Suspected spike: The Horde ask is 1\.8× its usual price\./);
+    assert.match(elements['trade-math'].textContent, /Usual Horde price \(14 days\)\+50c.*H, the current ask\+90c/);
+    await elements['trade-close'].trigger();
+    await rule('usual');
+    assert.equal(elements.rows.children.length, 0);
+    await rule('both');
+  });
+  const old = marketSnapshotFixture(); old.scoreVersion = 1;
+  await withUI({ initialSnapshot: old }, async ({ elements }) => {
+    await elements['market-tab'].trigger();
+    assert.match(elements['score-notice'].textContent, /predates the spike rules/);
   });
 });
 

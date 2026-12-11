@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response } from 'miniflare';
@@ -162,7 +163,8 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(snapshot.retainedAt, new Date(source).toISOString());
   assert.equal(snapshot.rows.find(({ key }) => key === '1:').name, 'Fixture Herb');
   // Score fields: Alliance levels stop below 0.8075 × the Horde 5th-percentile ask.
-  assert.equal(snapshot.scoreVersion, 1);
+  assert.equal(snapshot.scoreVersion, 2);
+  assert.equal(snapshot.hordeUsual.days, 14);
   assert.deepEqual(snapshot.hordeSales.intervals, { id: 0, archive: 0 });
   const spreadRow = snapshot.rows.find(({ key }) => key === spreadKey);
   assert.equal(spreadRow.quotes.horde.p5Buyout, 200);
@@ -280,7 +282,8 @@ test('Workers replay streams books, commits history and preserves the last good 
   // One covered Horde hour: the commodity sold 15 units, the item had no sale.
   const rowFor = (key) => retried.snapshot.rows.find((row) => row.key === key);
   assert.deepEqual(rowFor(commodity + ':').hordeSales, { perHour: 15, hours: 1, method: 'id' });
-  assert.deepEqual(rowFor(spreadKey).hordeSales, { perHour: 0, hours: 1, method: 'id' });
+  // The candidate row carries sold levels at or above 100 ÷ 0.8075; it sold none.
+  assert.deepEqual(rowFor(spreadKey).hordeSales, { perHour: 0, hours: 1, method: 'id', soldLevels: [] });
   assert.deepEqual(retried.snapshot.hordeSales.coveredHours, { id: [1, 1], archive: [0, 0] });
   const salesHour = Math.floor(source / HOUR);
   const sales = await fetch(`/api/sales?item=${commodity}&house=113&from=${salesHour}&to=${salesHour}`);
@@ -390,6 +393,17 @@ test('Workers replay streams books, commits history and preserves the last good 
   const beforeRotation = await fetch('/api/snapshot');
   const longGap = (await beforeRotation.json()).snapshot.spreadPersistence.routes.market;
   assert.equal(longGap.observations, 1);
+
+  // The first replay day is complete: its summary holds the median hourly Horde minimum.
+  const books = await mf.getDurableObjectNamespace('BOOKS');
+  const firstDay = Math.floor(firstHour / (24 * HOUR));
+  const dayObject = books.get(books.idFromName('forever-us-pvp/' + firstDay));
+  const daySummary = JSON.parse(inflateSync(await dayObject.usualPrices(113, firstDay)).toString());
+  const usualRow = daySummary.find(([id, variant]) => id === spreadItem && variant === '');
+  assert.equal(usualRow[2], 200);
+  assert.ok(usualRow[3] >= 1);
+  assert.deepEqual(JSON.parse(inflateSync(await dayObject.usualPrices(113, firstDay)).toString()), daySummary); // Stored once.
+  assert.equal(await dayObject.usualPrices(113, Math.floor(Date.now() / (24 * HOUR))), null); // Today is incomplete.
 
   allianceETag = '-replacement';
   await tick(15, 10);

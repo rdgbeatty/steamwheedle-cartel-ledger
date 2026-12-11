@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { HISTORY_BATCH_HOURS } from '../../shared/market.mjs';
 import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
@@ -73,7 +74,8 @@ export class BookDay extends DurableObject {
       shard INTEGER, hour INTEGER, house INTEGER, chart BLOB, depth BLOB, PRIMARY KEY(shard,hour,house));
       CREATE TABLE IF NOT EXISTS keys_created(hour INTEGER PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS sales(
-      hour INTEGER, house INTEGER, method TEXT, start INTEGER, finish INTEGER, body BLOB, PRIMARY KEY(hour,house,method,start))`);
+      hour INTEGER, house INTEGER, method TEXT, start INTEGER, finish INTEGER, body BLOB, PRIMARY KEY(hour,house,method,start));
+      CREATE TABLE IF NOT EXISTS usual(house INTEGER PRIMARY KEY, hour INTEGER, body BLOB)`);
     // Version 1 estimates predate the relist rule.
     if (!this.sql.exec('PRAGMA table_info(sales)').toArray().some(({ name }) => name === 'version'))
       this.sql.exec('ALTER TABLE sales ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
@@ -125,8 +127,11 @@ export class BookDay extends DurableObject {
   // Sold units per base item for one house, summed inside this day object so only small
   // totals cross RPC. Superseded ID intervals are skipped, and archive intervals end at
   // or before the first current ID interval. Coverage is milliseconds per kind: [items, commodities].
-  async salesTotals(house, from, to, archiveUntil) {
-    const totals = { coverage: { id: [0, 0], archive: [0, 0] }, sold: { id: {}, archive: {}, kinds: {} }, intervals: { id: 0, archive: 0 } };
+  // floors: optional { itemId: price }; sold price levels at or above an item's floor are
+  // summed per method as levels[method][itemId][price] for the sales-at-price rule.
+  async salesTotals(house, from, to, archiveUntil, floors = null) {
+    const totals = { coverage: { id: [0, 0], archive: [0, 0] }, sold: { id: {}, archive: {}, kinds: {} }, intervals: { id: 0, archive: 0 },
+      levels: { id: {}, archive: {} } };
     if (!this.hasSales()) return totals;
     this.ensureSchema();
     const rows = this.sql.exec(
@@ -144,12 +149,60 @@ export class BookDay extends DurableObject {
       totals.coverage[method][1] += estimate.elapsed[1];
       if (method === 'id') totals.coverage.id[0] += estimate.elapsed[0];
       const sold = totals.sold[method];
-      for (const [itemId, commodity, units] of estimate.items) {
+      const levels = totals.levels[method];
+      for (const [itemId, commodity, units, , priced] of estimate.items) {
         if (units) sold[itemId] = (sold[itemId] ?? 0) + units;
         if (commodity) totals.sold.kinds[itemId] = 1;
+        const floor = floors?.[itemId];
+        if (!units || floor === undefined || !Array.isArray(priced)) continue;
+        for (const [price, count] of priced) {
+          if (!(count > 0) || price < floor) continue;
+          const item = levels[itemId] ??= {};
+          item[price] = (item[price] ?? 0) + count;
+        }
       }
     }
     return totals;
+  }
+  // Median hourly minimum buyout per item and variant for one house over this completed
+  // UTC day: deflated JSON [[itemId, variant, median, listedHours], ...]. Computed once,
+  // then kept encrypted under the day's earliest hour key, so it expires with the books.
+  async usualPrices(house, day) {
+    if (!HOUSES.includes(house) || !Number.isSafeInteger(day) || (day + 1) * 24 > hourNow() || !this.hasPublications()) return null;
+    this.ensureSchema();
+    const stored = this.sql.exec('SELECT hour, body FROM usual WHERE house=?', house).toArray()[0];
+    if (stored) {
+      const key = await this.getKey(stored.hour);
+      return key ? bytes(await open(key, stored.body)) : null;
+    }
+    const hours = this.sql.exec('SELECT hour FROM publications WHERE house=? AND hour BETWEEN ? AND ? ORDER BY hour',
+      house, day * 24, day * 24 + 23).toArray().map(({ hour }) => hour).filter((hour) => hour > hourNow() - 2160);
+    await this.loadKeys(hours);
+    const keyed = hours.filter((hour) => this.keys.has(hour));
+    if (!keyed.length) return null;
+    const prices = new Map();
+    for (let shard = 0; shard < SHARDS; shard++) {
+      const blocks = this.sql.exec('SELECT hour, chart FROM blocks WHERE shard=? AND house=? AND hour BETWEEN ? AND ?',
+        shard, house, keyed[0], keyed.at(-1)).toArray();
+      for (const { hour, chart } of blocks) {
+        const key = this.keys.get(hour);
+        if (!key) continue;
+        for (const [itemId, variant, price] of unpackBlock(bytes(await open(key, chart)))) {
+          if (!(price > 0)) continue;
+          const id = itemId + ':' + variant;
+          const entry = prices.get(id);
+          if (entry) entry[2].push(price); else prices.set(id, [itemId, variant, [price]]);
+        }
+      }
+    }
+    const rows = [];
+    for (const [itemId, variant, list] of prices.values()) {
+      list.sort((a, b) => a - b);
+      rows.push([itemId, variant, list[Math.floor((list.length - 1) / 2)], list.length]);
+    }
+    const body = deflateSync(JSON.stringify(rows), { level: 6 });
+    this.sql.exec('INSERT OR REPLACE INTO usual(house, hour, body) VALUES(?,?,?)', house, keyed[0], await seal(this.keys.get(keyed[0]), body));
+    return bytes(body);
   }
   async readSales(from, to, house = null) {
     if (!this.hasSales()) return [];

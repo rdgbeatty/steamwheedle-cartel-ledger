@@ -25,7 +25,7 @@ export function marketSnapshotFixture() {
     [4560, 'Fine Scimitar', 'Weapon', 25000, 27000, 28000, 35],
   ];
   return { version: 1, mode: 'live', publicVersion: 1, game: 'forever', region: 'us', ruleset: 1, market: US_PVP, mappingVerified: false,
-    generatedAt: at, retainedAt: at, neutralDepthVersion: 1, scoreVersion: 1,
+    generatedAt: at, retainedAt: at, neutralDepthVersion: 1, scoreVersion: 2,
     catalog: { scope: ALL_ITEMS_SCOPE, count: items.length, generatedAt: at, coverage: 'Synthetic item catalog.' },
     warnings: [],
     houses: Object.fromEntries(['alliance', 'horde', 'neutral'].map((faction, index) => [faction, { id: 110 + index * 3, status: 'ok', observedAt: at, documents: [] }])),

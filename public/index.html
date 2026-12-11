@@ -65,6 +65,12 @@
             <div id="score-miss-bars" class="miss-bars" role="img"></div>
           </div>
           <label>Price drop <span class="fine">before the post sells</span><span class="range-row"><input id="score-drop" type="range" min="0" max="50" step="1" value="10" aria-describedby="score-drop-value"><output id="score-drop-value">10%</output></span></label>
+          <label>Spike rules <span class="fine">guard against Horde price spikes</span><select id="spike-rule">
+            <option value="both" selected>Usual price + sales at price</option>
+            <option value="usual">Usual price only</option>
+            <option value="sales">Sales at price only</option>
+            <option value="none">None</option>
+          </select></label>
         </div>
         <p id="market-spread-status" class="fine" aria-live="polite" hidden></p>
         <p id="trade-filter-error" class="notice error" hidden></p>

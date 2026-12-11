@@ -6,8 +6,8 @@ import { collectionFreshness } from './collection.mjs';
 import { closeOnBackdropClick } from './dialog.mjs';
 import { historyDialog } from './market-history.mjs';
 import { neutralResale, sortResaleRows } from '../shared/resale.mjs';
-import { BATCH_HOURS, DEPOSIT_RATE, DEPOSIT_SOURCE, MAX_CUSHION_PIPS, MAX_MISSES, SCORE_DEFAULTS, cushionLabel, scoreMatches,
-  sortScoreRows, tradeScore, unitGain, unsizedCandidate } from '../shared/trade-score.mjs';
+import { BATCH_HOURS, DEPOSIT_RATE, DEPOSIT_SOURCE, MAX_CUSHION_PIPS, MAX_MISSES, SCORE_DEFAULTS, SPIKE_RATIO, SPIKE_RULES, cushionLabel, scoreMatches,
+  sortScoreRows, tradeScore, unitGain, unsizedCandidate, USUAL_PRICE_DAYS } from '../shared/trade-score.mjs';
 import { ARCHIVE_BADGE } from '../shared/archive-sales.mjs';
 import { currentSpread, spreadCoverage, spreadObservations } from '../shared/spread-persistence.mjs';
 
@@ -93,6 +93,12 @@ function money(value, signed = false) {
   return element;
 }
 
+// Gold, silver and copper as plain text, for tooltips.
+function plainMoney(value) {
+  const [gold, silver, copper] = splitCopper(Math.round(value));
+  return [[gold, 'g'], [silver, 's'], [copper, 'c']].filter(([amount], i, all) => amount || (i === 2 && !all[0][0] && !all[1][0]))
+    .map(([amount, unit]) => count.format(amount) + unit).join(' ');
+}
 
 function itemCell(row) {
   const cell = node('td');
@@ -170,8 +176,19 @@ function tradeFilters() {
   return filters;
 }
 
+const SPIKE_RULE_LABELS = { both: 'usual price + sales at price', usual: 'usual price', sales: 'sales at price', none: 'no spike rules' };
 function scoreSettings(misses = Number($('score-misses').value)) {
-  return { share: Number($('score-share').value) / 100, misses, drop: Number($('score-drop').value) / 100 };
+  const spikeRule = SPIKE_RULES.includes($('spike-rule').value) ? $('spike-rule').value : SCORE_DEFAULTS.spikeRule;
+  return { share: Number($('score-share').value) / 100, misses, drop: Number($('score-drop').value) / 100, spikeRule };
+}
+
+// Suspected spikes: the Horde ask is above 1.5× its usual price, or no Horde sale in the
+// last 7 days reached the price the Horde trader needs to break even.
+function spikeReasons(spike) {
+  const reasons = [];
+  if (spike?.ratio > SPIKE_RATIO) reasons.push(`The Horde ask is ${spike.ratio.toFixed(1)}× its usual price.`);
+  if (spike?.salesAtNeed === 0) reasons.push(`No Horde sale in the last 7 days reached ${plainMoney(Math.ceil(spike.need))}, the Horde trader's break-even for this post.`);
+  return reasons;
 }
 
 function spreadFilter(view, basis) {
@@ -202,14 +219,40 @@ function appendSpread(cell, state, view, row) {
 
 const methodLabels = { id: 'auction IDs', archive: ARCHIVE_BADGE.label, both: 'IDs + ' + ARCHIVE_BADGE.label };
 
-function salesCell(sales) {
+function salesCell(sales, s) {
   const cell = node('td', undefined, 'numeric quantity-cell');
   if (!sales) { cell.append(node('span', 'Unknown', 'muted')); return cell; }
+  // Under the sales-at-price rule, the batch cap counts only sales at or above N / 0.95.
+  if (s?.salesApplied && s.status === 'scored' && s.listAt) {
+    const atPrice = node('strong', `${compactNumber(s.cap)} at ≥ `, 'quantity-value');
+    atPrice.append(money(Math.ceil(s.listAt / 0.95)));
+    cell.append(atPrice);
+    cell.append(node('span', `${compactNumber(Math.round(sales.perHour * BATCH_HOURS))} at any price`, 'stock'));
+    const badge = node('span', `${methodLabels[sales.method] ?? sales.method} · ${count.format(Math.round(sales.hours))}h`, 'stock method-' + sales.method);
+    if (sales.method !== 'id') badge.title = ARCHIVE_BADGE.title;
+    cell.append(badge);
+    cell.title = `Batch cap: Horde units sold in 8 hours at or above the Horde trader's break-even, N / 0.95. Sold counts are lower bounds.`;
+    return cell;
+  }
   cell.append(node('strong', compactNumber(Math.round(sales.perHour * BATCH_HOURS)), 'quantity-value'));
   const badge = node('span', `${methodLabels[sales.method] ?? sales.method} · ${count.format(Math.round(sales.hours))}h`, 'stock method-' + sales.method);
   if (sales.method !== 'id') badge.title = ARCHIVE_BADGE.title;
   cell.append(badge);
   cell.title = `${sales.perHour.toFixed(2)} estimated Horde units sold per hour over ${sales.hours} covered hours. Sold counts are lower bounds: a cancel-and-repost below the market counts as a relist.`;
+  return cell;
+}
+
+function hordeCell(s, quote) {
+  const cell = priceStock(s.hordeAsk, quote);
+  const spike = s.spike;
+  if (!spike) return cell;
+  // The usual price shows whenever the usual-price rule is off; otherwise it shows only when it set H.
+  if (spike.usual && (!s.usualApplied || s.H < s.hordeAsk)) {
+    const usual = node('span', 'usual ', 'stock usual-price');
+    usual.append(money(spike.usual));
+    usual.title = `Median of the last ${spike.usualDays} days' median hourly Horde minimum buyout.${s.usualApplied ? ' The score uses it as H.' : ''}`;
+    cell.append(usual);
+  } else if (!spike.usual && s.spikeRule !== 'both') cell.append(node('span', 'usual unknown', 'stock'));
   return cell;
 }
 
@@ -229,6 +272,13 @@ function scoreCell(row) {
       : 'This item has no vendor value, so the Blackwater deposit is unknown.';
   } else {
     cell.append(node('strong', `${compactNumber(s.score / 10_000)} g`, 'weighted-value'));
+    const reasons = spikeReasons(s.spike);
+    if (reasons.length) {
+      const badge = node('span', 'SPIKE?', 'spike-badge');
+      badge.title = reasons.join(' ');
+      badge.setAttribute('aria-label', 'Suspected spike: ' + reasons.join(' '));
+      cell.append(badge);
+    }
     const cushion = cushionLabel(s.cushion);
     if (cushion) {
       const pips = node('span', undefined, 'cushion');
@@ -269,12 +319,15 @@ function renderMarket() {
   $('score-misses-value').textContent = String(settings.misses);
   $('score-drop-value').textContent = percent.format(settings.drop);
   $('score-heading').textContent = `Profit after ${settings.misses} miss${settings.misses === 1 ? '' : 'es'} · ${percent.format(settings.drop)} drop`;
+  const rulesReady = snapshot?.scoreVersion >= 2;
   $('trade-filter-error').hidden = Boolean(filters);
   $('trade-filter-error').textContent = filters ? '' : 'Filter thresholds must be finite, nonnegative numbers.';
   $('trade-filter-summary').textContent = filters ? `· ≥${compactNumber(filters.minScore / 10_000)}g score` : '· check values';
   const scoreReady = snapshot?.scoreVersion >= 1;
-  $('score-notice').hidden = !snapshot || scoreReady;
-  $('score-notice').textContent = scoreReady ? '' : 'This snapshot predates the trade score. Rows appear after the next collection publishes Horde sales and Alliance price levels.';
+  const rulesMissing = scoreReady && !rulesReady && settings.spikeRule !== 'none';
+  $('score-notice').hidden = !snapshot || scoreReady && !rulesMissing;
+  $('score-notice').textContent = !scoreReady ? 'This snapshot predates the trade score. Rows appear after the next collection publishes Horde sales and Alliance price levels.'
+    : rulesMissing ? 'This snapshot predates the spike rules, so they are not applied. They apply after the next collection.' : '';
   const candidates = (snapshot?.rows ?? []).filter((row) => row.quotes?.alliance?.priceLevels?.length &&
     categoryFilters.market.matches(row) && matchesItemQuery(row, query));
   const scored = candidates.map((row) => ({ ...row, score: tradeScore(row, settings) }));
@@ -283,6 +336,7 @@ function renderMarket() {
   if (filters) renderMissBars(candidates, filters, steady);
   const zeroSales = scored.filter((row) => row.score.status === 'zero-sales' && steady(row) && row.score.ownProfit > 0).length;
   const hiddenDeposits = scored.filter((row) => row.score.status === 'deposit-unknown' && steady(row)).length;
+  const spikes = matches.filter((row) => row.score.status === 'scored' && row.score.spike?.suspected).length;
   $('rows').replaceChildren(...paginate('market', rows).map((row) => {
     const s = row.score, tr = node('tr');
     const batch = node('td', undefined, 'numeric quantity-cell');
@@ -297,7 +351,7 @@ function renderMarket() {
     unit.append(trader);
     appendSpread(unit, spread.state, 'market', row);
     tr.append(itemCell(row), scoreCell(row), batch, priceStock(s.listAt, {}, false), unit, node('td', formatMargin(s.margin), 'numeric'),
-      priceStock(s.allianceAsk, row.quotes.alliance), priceStock(s.hordeAsk, row.quotes.horde), salesCell(s.sales),
+      priceStock(s.allianceAsk, row.quotes.alliance), hordeCell(s, row.quotes.horde), salesCell(s.sales, s),
       priceStock(s.neutralAsk, row.quotes.neutral));
     return tr;
   }));
@@ -310,6 +364,7 @@ function renderMarket() {
   const unsized = rows.filter((row) => row.score.status !== 'scored').length;
   const trades = rows.length - unsized;
   $('row-count').textContent = snapshot ? [`${count.format(trades)} trade${trades === 1 ? '' : 's'}`,
+    spikes && `${count.format(spikes)} suspected spike${spikes === 1 ? '' : 's'}`,
     unsized && `${count.format(unsized)} with sales unknown`,
     zeroSales && `${count.format(zeroSales)} excluded: no estimated Horde sales`,
     hiddenDeposits && `${count.format(hiddenDeposits)} hidden: deposit unknown`].filter(Boolean).join(' · ') : '';
@@ -324,7 +379,7 @@ function showTrade(row) {
   const levelRows = (s.batch ?? []).map(({ unitPrice, units, available }) => {
     const tr = node('tr'), ask = node('td', undefined, 'numeric'), gain = node('td', undefined, 'numeric');
     ask.append(money(unitPrice));
-    gain.append(money(unitGain(unitPrice, { H: s.hordeAsk, deposit, ...settings }), true));
+    gain.append(money(unitGain(unitPrice, { ...settings, H: s.H ?? s.hordeAsk, deposit }), true));
     tr.append(ask, node('td', count.format(units), 'numeric'), node('td', count.format(available), 'numeric'), gain);
     return tr;
   });
@@ -334,7 +389,8 @@ function showTrade(row) {
   }
   $('trade-levels').replaceChildren(...levelRows);
   const lines = [
-    ['Horde 5th-percentile ask (H)', s.hordeAsk], ['Average Alliance cost (Ā)', s.averageCost],
+    ['Horde 5th-percentile ask', s.hordeAsk], [`Usual Horde price (${USUAL_PRICE_DAYS} days)`, s.spike?.usual ?? null],
+    [s.usualApplied ? 'H, the lower of the two' : 'H, the current ask', s.H ?? null], ['Average Alliance cost (Ā)', s.averageCost],
     ['Neutral list price (N)', s.listAt], ['Neutral cut (15% of N)', s.listAt === undefined ? null : -0.15 * s.listAt],
     ['Your profit when it sells (π = 0.85N − Ā)', s.ownProfit], ["Horde trader's profit (τ = 0.95H − N)", s.traderProfit],
     [`Deposit (D = ${DEPOSIT_RATE * 100}% of vendor value)`, s.deposit], ['One miss (M = D + 5% of Ā)', s.missCost],
@@ -347,10 +403,14 @@ function showTrade(row) {
   }));
   const sales = s.sales;
   const salesText = sales ? `Horde sales: ${sales.perHour.toFixed(2)} units/hour over ${sales.hours} covered hours of the last 7 days (${methodLabels[sales.method] ?? sales.method}). Sold counts are lower bounds.` : 'Horde sales: no estimate in the last 7 days.';
-  const capText = s.cap === undefined ? '' : ` Batch cap: ${count.format(s.cap)} units, 8 hours of estimated Horde sales.`;
+  const capText = s.cap === undefined ? '' : s.salesApplied && s.listAt
+    ? ` Batch cap: ${count.format(s.cap)} units, 8 hours of Horde sales at or above the Horde trader's break-even N / 0.95 = ${plainMoney(Math.ceil(s.listAt / 0.95))} (${count.format(s.salesCap)} at any price).`
+    : ` Batch cap: ${count.format(s.cap)} units, 8 hours of estimated Horde sales.`;
+  const reasons = spikeReasons(s.spike);
+  const spikeText = ` Spike rules: ${SPIKE_RULE_LABELS[settings.spikeRule]}.${reasons.length ? ' Suspected spike: ' + reasons.join(' ') : ''}`;
   const vendorText = row.metadataSource === 'game-client' ? ' Vendor value from the Forever game client.' : '';
   const depositText = s.deposit === null ? ' Deposit unknown: this item has no vendor value.' : ` Deposit source: community measurement, not confirmed by Blizzard (${DEPOSIT_SOURCE}).${vendorText}`;
-  $('trade-detail').textContent = `${salesText}${capText} Misses (k): ${settings.misses}. Price drop (x): ${percent.format(settings.drop)}.${depositText} After a miss, the units return to Alliance and sell near cost with its 5% cut.`;
+  $('trade-detail').textContent = `${salesText}${capText}${spikeText} Misses (k): ${settings.misses}. Price drop (x): ${percent.format(settings.drop)}.${depositText} After a miss, the units return to Alliance and sell near cost with its 5% cut.`;
   $('trade-dialog').showModal();
 }
 
@@ -540,7 +600,7 @@ $('collection-summary').addEventListener('keydown', (event) => {
 });
 $('collect').addEventListener('click', () => refreshSnapshot());
 document.addEventListener('visibilitychange', checkForSnapshot);
-for (const id of ['search', 'alliance-cheaper', 'min-unit-profit', 'min-score', 'score-share', 'score-misses', 'score-drop']) $(id).addEventListener('input', () => { pages.market = 1; render(); });
+for (const id of ['search', 'alliance-cheaper', 'min-unit-profit', 'min-score', 'score-share', 'score-misses', 'score-drop', 'spike-rule']) $(id).addEventListener('input', () => { pages.market = 1; render(); });
 $('reset-trade-filters').addEventListener('click', () => {
   $('alliance-cheaper').checked = SCORE_DEFAULTS.allianceCheaper; $('min-unit-profit').value = '0';
   $('min-score').value = String(SCORE_DEFAULTS.minScore / 10_000); $('market-spread-hours').value = '0';

@@ -116,3 +116,57 @@ test('the zero-profit ceiling applies the Horde and neutral cuts in turn', async
   close(spread.neutralFee, 28.5);
   close(spread.unitProfit, 61.5);
 });
+
+import { compactSoldLevels, SCORE_DEFAULTS, SOLD_LEVELS_MAX } from '../shared/trade-score.mjs';
+
+const flat = { share: 0.5, misses: 0, drop: 0 };
+function spikeRow({ usual = null, soldLevels } = {}) {
+  const row = scoreRow();
+  row.hordeSales = { perHour: 2, hours: 8, method: 'id', ...(soldLevels ? { soldLevels } : {}) };
+  if (usual) row.hordeUsual = { price: usual, days: 14 };
+  return row;
+}
+
+test('both spike rules apply by default and each can be chosen alone or turned off', () => {
+  assert.equal(SCORE_DEFAULTS.spikeRule, 'both');
+  // The usual-price rule caps H at the 14-day usual price; a spike ask above it is ignored.
+  const row = spikeRow({ usual: 900, soldLevels: [[830, 8], [1000, 8]] });
+  const none = tradeScore(row, { ...flat, spikeRule: 'none' });
+  assert.equal(none.H, 1000); assert.equal(none.units, 16);
+  const usual = tradeScore(row, { ...flat, spikeRule: 'usual' });
+  assert.equal(usual.H, 900); assert.equal(usual.hordeAsk, 1000); assert.equal(usual.usualApplied, true);
+  close(usual.listAt, (0.95 * 0.5 * 900 + 0.5 * usual.averageCost) / 0.925);
+  // The sales rule: 16 units at 10 + 6 levels need N / 0.95 ≈ 846, and only the 8 sold at
+  // 1000 reached it. Eight units at 500 need ≈ 825, which 16 sales reached, so 8 is stable.
+  const sales = tradeScore(row, { ...flat, spikeRule: 'sales' });
+  assert.equal(sales.salesCap, 16); assert.equal(sales.cap, 8); assert.equal(sales.units, 8); assert.equal(sales.averageCost, 500);
+  assert.equal(sales.salesApplied, true);
+  const both = tradeScore(row, flat);
+  // With H capped at 900 the needed price falls to about 792, which all 16 sales reached.
+  assert.deepEqual([both.H, both.units, both.usualApplied, both.salesApplied], [900, 16, true, true]);
+  // Snapshots without the rule inputs leave the score unchanged.
+  const plain = tradeScore(spikeRow(), flat);
+  assert.deepEqual([plain.H, plain.units, plain.usualApplied, plain.salesApplied], [1000, 16, false, false]);
+});
+
+test('a suspected spike has an ask above 1.5× its usual price or no Horde sale at the needed price', () => {
+  const steady = tradeScore(spikeRow({ usual: 900, soldLevels: [[1000, 16]] }), { ...flat, spikeRule: 'none' }).spike;
+  assert.deepEqual([steady.usual, steady.usualDays, steady.suspected], [900, 14, false]);
+  close(steady.ratio, 1000 / 900); close(steady.need, neutralPrice(1000, 500, 0.5) / 0.95); assert.equal(steady.salesAtNeed, 16);
+  assert.equal(tradeScore(spikeRow({ usual: 600, soldLevels: [[1000, 16]] }), flat).spike.suspected, true);
+  // Every sale was below the 825 needed: the badge shows, and the sales rule sizes no batch.
+  const unsold = spikeRow({ soldLevels: [[700, 16]] });
+  assert.equal(tradeScore(unsold, flat).spike.suspected, true);
+  assert.deepEqual([tradeScore(unsold, { ...flat, spikeRule: 'sales' }).units, tradeScore(unsold, { ...flat, spikeRule: 'none' }).units], [0, 16]);
+  assert.equal(scoreMatches(tradeScore(unsold, { ...flat, spikeRule: 'sales' }), { minScore: 0 }), false);
+  assert.equal(tradeScore(spikeRow(), flat).spike.suspected, false); // No evidence, no badge.
+});
+
+test('sold levels keep prices at or above the floor and merge down to at most 24', () => {
+  assert.deepEqual(compactSoldLevels(new Map([[90, 5], [120, 10], [80, 3], [130, 0]]), 90), [[90, 5], [120, 10]]);
+  const many = new Map(Array.from({ length: 50 }, (_, i) => [100 + i, 1]));
+  const merged = compactSoldLevels(many, 0);
+  assert.ok(merged.length <= SOLD_LEVELS_MAX);
+  assert.equal(merged.reduce((sum, [, units]) => sum + units, 0), 50);
+  assert.deepEqual(merged.slice(0, 2), [[100, 3], [103, 3]]); // Each group takes its lowest price.
+});
