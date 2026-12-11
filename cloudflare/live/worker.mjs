@@ -122,6 +122,35 @@ export class BookDay extends DurableObject {
     if (!this.keys.has(hour)) throw Error('Publication key temporarily unavailable.');
     return { source: publication.source, books: await this.readCommodityDepth(publication, byShard) };
   }
+  // Sold units per base item for one house, summed inside this day object so only small
+  // totals cross RPC. Superseded ID intervals are skipped, and archive intervals end at
+  // or before the first current ID interval. Coverage is milliseconds per kind: [items, commodities].
+  async salesTotals(house, from, to, archiveUntil) {
+    const totals = { coverage: { id: [0, 0], archive: [0, 0] }, sold: { id: {}, archive: {}, kinds: {} }, intervals: { id: 0, archive: 0 } };
+    if (!this.hasSales()) return totals;
+    this.ensureSchema();
+    const rows = this.sql.exec(
+      `SELECT hour,method,finish,body FROM sales WHERE house=? AND hour BETWEEN ? AND ?
+       AND ((method='id' AND version>=?) OR (method='archive' AND finish<=?)) ORDER BY hour,start`,
+      house, from, to, ESTIMATE_VERSION, archiveUntil
+    ).toArray();
+    await this.loadKeys(rows.map(({ hour }) => hour));
+    for (const { hour, method, body } of rows) {
+      if (hour <= hourNow() - 2160) continue;
+      const key = this.keys.get(hour);
+      if (!key) throw Error('Publication key temporarily unavailable.');
+      const estimate = decodeEstimate(bytes(await open(key, body)));
+      totals.intervals[method]++;
+      totals.coverage[method][1] += estimate.elapsed[1];
+      if (method === 'id') totals.coverage.id[0] += estimate.elapsed[0];
+      const sold = totals.sold[method];
+      for (const [itemId, commodity, units] of estimate.items) {
+        if (units) sold[itemId] = (sold[itemId] ?? 0) + units;
+        if (commodity) totals.sold.kinds[itemId] = 1;
+      }
+    }
+    return totals;
+  }
   async readSales(from, to, house = null) {
     if (!this.hasSales()) return [];
     const rows = this.sql.exec(

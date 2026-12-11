@@ -160,6 +160,15 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(snapshot.catalog.metadataCount, 1);
   assert.equal(snapshot.retainedAt, new Date(source).toISOString());
   assert.equal(snapshot.rows.find(({ key }) => key === '1:').name, 'Fixture Herb');
+  // Score fields: Alliance levels stop below 0.8075 × the Horde 5th-percentile ask.
+  assert.equal(snapshot.scoreVersion, 1);
+  assert.deepEqual(snapshot.hordeSales.intervals, { id: 0, archive: 0 });
+  const spreadRow = snapshot.rows.find(({ key }) => key === spreadKey);
+  assert.equal(spreadRow.quotes.horde.p5Buyout, 200);
+  assert.deepEqual(spreadRow.quotes.alliance.priceLevels, [{ unitPrice: 100, quantity: 1, listingCount: 1, totalBuyout: 100 }]);
+  const commodityRow = snapshot.rows.find(({ key }) => key === commodity + ':');
+  assert.deepEqual(commodityRow.quotes.alliance.priceLevels, []);
+  assert.equal(commodityRow.hordeSales, undefined);
   const reference = reduceHouse([false, true].map((f) => ({
     data: { id: 116, auctions: Array.from(feed(116, f)) }
   })), scope, 116);
@@ -267,6 +276,11 @@ test('Workers replay streams books, commits history and preserves the last good 
   await tick(2, 10);
   const retried = await (await fetch('/api/snapshot')).json();
   assert.equal(retried.snapshot.houses.alliance.observedAt, new Date(source).toISOString());
+  // One covered Horde hour: the commodity sold 15 units, the item had no sale.
+  const rowFor = (key) => retried.snapshot.rows.find((row) => row.key === key);
+  assert.deepEqual(rowFor(commodity + ':').hordeSales, { perHour: 15, hours: 1, method: 'id' });
+  assert.deepEqual(rowFor(spreadKey).hordeSales, { perHour: 0, hours: 1, method: 'id' });
+  assert.deepEqual(retried.snapshot.hordeSales.coveredHours, { id: [1, 1], archive: [0, 0] });
   const salesHour = Math.floor(source / HOUR);
   const sales = await fetch(`/api/sales?item=${commodity}&house=113&from=${salesHour}&to=${salesHour}`);
   assert.equal(sales.headers.get('access-control-allow-origin'), 'https://rdgbeatty.github.io');

@@ -9,6 +9,7 @@ import { US_PVP } from '../../shared/market.mjs';
 import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { ARCHIVE_METHOD, backfillArchiveSales } from '../../shared/archive-sales.mjs';
 import { selectCommodities } from './commodity-books.mjs';
+import { ALLIANCE_BREAK_EVEN, SALES_HOUSE, SALES_LOOKBACK_HOURS, unitPercentile } from '../../shared/trade-score.mjs';
 import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs';
 import { classifyListings, decodeListingState, encodeEstimate, encodeListingState, feedTimes, intervalProblem,
   LISTING_STATE_PREFIX, listingStateExpiry } from './sales-classifier.mjs';
@@ -125,14 +126,18 @@ export class MarketCollector extends DurableObject {
       }
       phase = 'snapshot';
       const persistence = await this.spreadPersistence(houses, frames).catch(() => null);
-      const { body, rows, retainedAt } = await encodeSnapshot(houses, frames, catalog, startedAt, persistence).catch((error) => {
-        if (persistence && error instanceof SnapshotLimitError) return encodeSnapshot(houses, frames, catalog, startedAt);
+      // Without estimates every row shows sales as unknown; the snapshot still publishes.
+      const salesStarted = Date.now();
+      const saleRates = await this.hordeSales(Date.parse(houses.horde.observedAt)).catch(() => null);
+      const salesRead = { ms: Date.now() - salesStarted, ok: !!saleRates, intervals: saleRates?.header.intervals };
+      const { body, rows, retainedAt } = await encodeSnapshot(houses, frames, catalog, startedAt, persistence, saleRates).catch((error) => {
+        if (persistence && error instanceof SnapshotLimitError) return encodeSnapshot(houses, frames, catalog, startedAt, null, saleRates);
         throw error;
       });
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
       await this.ctx.storage.put('published', { catalog: catalog.generatedAt, versions });
-      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales };
+      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, salesRead };
     } catch (error) {
       if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
       return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
@@ -198,6 +203,37 @@ export class MarketCollector extends DurableObject {
     }
   }
 
+  // Horde sale rates over the lookback ending at the Horde book's source hour.
+  async hordeSales(source) {
+    const to = Math.floor(source / HOUR), from = to - SALES_LOOKBACK_HOURS + 1;
+    const day = (d) => this.env.BOOKS.getByName('forever-us-pvp/' + d);
+    const days = [];
+    for (let d = Math.floor(from / 24); d <= Math.floor(to / 24); d++) days.push(d);
+    let archiveUntil = Number.MAX_SAFE_INTEGER;
+    for (const d of days) {
+      const start = (await day(d).classifierStarts())[SALES_HOUSE];
+      if (start !== undefined) archiveUntil = Math.min(archiveUntil, start);
+    }
+    const coverage = { id: [0, 0], archive: [0, 0] }, sold = { id: {}, archive: {}, kinds: {} }, intervals = { id: 0, archive: 0 };
+    for (const d of days) {
+      const part = await day(d).salesTotals(SALES_HOUSE, from, to, archiveUntil);
+      for (const method of ['id', 'archive']) {
+        intervals[method] += part.intervals[method];
+        part.coverage[method].forEach((ms, kind) => { coverage[method][kind] += ms; });
+        for (const [id, units] of Object.entries(part.sold[method])) sold[method][id] = (sold[method][id] ?? 0) + units;
+      }
+      Object.assign(sold.kinds, part.sold.kinds);
+    }
+    const selection = await selectCommodities(null, this.env.EXPIRY, Object.values(US_PVP.houses));
+    const commodities = new Set(selection?.items ?? []);
+    const hours = (method) => coverage[method].map((ms) => Math.round(ms / HOUR * 100) / 100);
+    return {
+      header: { version: 1, house: SALES_HOUSE, from, to, lookbackHours: SALES_LOOKBACK_HOURS, intervals,
+        coveredHours: { id: hours('id'), archive: hours('archive') } },
+      items: salesByItem({ coverage, sold, commodities })
+    };
+  }
+
   async spreadPersistence(houses, frames) {
     const previous = await this.env.LATEST.get(LATEST_SNAPSHOT_KEY, { type: 'stream' });
     const persisted = previous && await readSpreadPrefix(previous.pipeThrough(new DecompressionStream('gzip')));
@@ -237,6 +273,7 @@ export class MarketCollector extends DurableObject {
   }
 }
 
+// depth: true for every level, a price ceiling for levels below it, or false for none.
 function quoteFor([itemId, variant, minBuyout, buyoutUnits], [units, bidOnlyAuctions, levels], depth) {
   let cumulative = 0, buyoutAuctions = 0, medianBuyout = null;
   for (const [price, quantity, count] of levels) {
@@ -245,20 +282,47 @@ function quoteFor([itemId, variant, minBuyout, buyoutUnits], [units, bidOnlyAuct
     if (medianBuyout === null && cumulative >= buyoutUnits / 2) medianBuyout = price;
   }
   const quote = { itemId, variant, units, buyoutUnits, auctions: buyoutAuctions + bidOnlyAuctions, bidOnlyAuctions,
-    buyoutAuctions, minBuyout, medianBuyout };
-  if (depth) quote.priceLevels = levels.map(([unitPrice, quantity, listingCount, totalBuyout]) =>
-    ({ unitPrice, quantity, listingCount, totalBuyout }));
+    buyoutAuctions, minBuyout, medianBuyout, p5Buyout: unitPercentile(levels, buyoutUnits) };
+  if (depth) quote.priceLevels = levels.filter(([price]) => depth === true || price < depth)
+    .map(([unitPrice, quantity, listingCount, totalBuyout]) => ({ unitPrice, quantity, listingCount, totalBuyout }));
   return quote;
 }
 
-export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null) {
+// Horde sales per base item over the lookback: units sold per hour, covered hours and
+// method. Commodities are covered by ID and archive intervals, other items by ID
+// intervals only. An item with coverage but no recorded sale gets a rate of zero;
+// one without coverage gets null, which the table shows as sales unknown.
+export function salesByItem({ coverage, sold, commodities }) {
+  const hours = (method, kind) => (coverage[method]?.[kind] ?? 0) / HOUR;
+  const cache = new Map();
+  return {
+    get(id) {
+      if (cache.has(id)) return cache.get(id);
+      const commodity = commodities.has(id) || !!sold.kinds?.[id];
+      const idHours = hours('id', commodity ? 1 : 0), archiveHours = commodity ? hours('archive', 1) : 0;
+      const covered = idHours + archiveHours;
+      const units = (sold.id?.[id] ?? 0) + (commodity ? sold.archive?.[id] ?? 0 : 0);
+      const estimate = covered ? { perHour: Math.round(units / covered * 1000) / 1000, hours: Math.round(covered * 100) / 100,
+        method: idHours && archiveHours ? 'both' : idHours ? 'id' : 'archive' } : null;
+      cache.set(id, estimate);
+      return estimate;
+    }
+  };
+}
+
+export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null, sales = null) {
   const retainedAt = Math.min(Date.parse(catalog.retainedAt), ...Object.values(houses).map((h) => Date.parse(h.observedAt)));
   if (!(retainedAt > now - RETENTION)) throw Error('Cannot publish an expired market snapshot.');
   const header = {
     publicVersion: 1, mode: 'live', game: US_PVP.game, region: US_PVP.region, ruleset: US_PVP.ruleset,
     market: US_PVP, generatedAt: new Date(now).toISOString(), retainedAt: new Date(retainedAt).toISOString(),
-    neutralDepthVersion: 1, houses
+    neutralDepthVersion: 1, houses,
+    // Score fields: p5Buyout on every quote, Alliance price levels below the break-even
+    // ask, and Horde sales per base item. Older Pages builds ignore them.
+    scoreVersion: 1,
+    ...(sales ? { hordeSales: sales.header } : {})
   };
+  const hordeSales = sales?.items ?? { get: () => null };
   const catalogBuckets = Array.from({ length: SHARDS }, () => []);
   for (const item of catalog.items) catalogBuckets[item.id % SHARDS].push(item);
 
@@ -271,11 +335,23 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
     pull(controller) {
       while (shard < SHARDS) {
         const bucket = {};
-        for (const faction of FACTIONS) {
+        const ceilings = new Map();
+        for (const faction of ['horde', 'neutral', 'alliance']) {
           const [chart, depth] = frames[faction][shard].map(unpackBlock);
-          bucket[faction] = { status: 'ok', quotes: chart.map((entry, i) => quoteFor(entry, depth[i], faction === 'neutral')) };
+          bucket[faction] = { status: 'ok', quotes: chart.map((entry, i) => {
+            const key = entry[0] + ':' + entry[1];
+            const quote = quoteFor(entry, depth[i], faction === 'neutral' ||
+              (faction === 'alliance' && (ceilings.get(key) ?? 0)));
+            if (faction === 'horde' && quote.p5Buyout) ceilings.set(key, ALLIANCE_BREAK_EVEN * quote.p5Buyout);
+            return quote;
+          }) };
         }
         const batch = mergeRows({ items: catalogBuckets[shard++] }, bucket);
+        for (const row of batch) {
+          // Only rows with a Horde price can be scored.
+          const estimate = row.quotes.horde?.p5Buyout ? hordeSales.get(row.id) : null;
+          if (estimate) row.hordeSales = estimate;
+        }
         count += new Set(batch.map(({ id }) => id)).size;
         unknownCount += new Set(batch.filter((row) => row.metadataSource === 'auction').map(({ id }) => id)).size;
         if (batch.length) {

@@ -11,7 +11,7 @@ test('stack totals and commodity unit prices, weighted median, bids and duplicat
   const bids = { id: 3, item: { id: 2770 }, quantity: 4, bid: 1 };
   const result = reduceHouse([document([stack, commodity]), document([commodity, bids])], catalog, 110);
   assert.equal(result.trackedAuctions, 3);
-  assert.deepEqual(result.quotes[0], { itemId: 2770, variant: '', units: 109, buyoutUnits: 105, auctions: 3, buyoutAuctions: 2, bidOnlyAuctions: 1, minBuyout: 10, medianBuyout: 10 });
+  assert.deepEqual(result.quotes[0], { itemId: 2770, variant: '', units: 109, buyoutUnits: 105, auctions: 3, buyoutAuctions: 2, bidOnlyAuctions: 1, minBuyout: 10, medianBuyout: 10, p5Buyout: 10 });
 });
 
 test('variants stay distinct and variant order is canonical', () => {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { US_PVP, MAPPING_EVIDENCE, validatePvpHouses } from '../shared/market.mjs';
 import { normalizeAuction } from '../shared/auction.mjs';
+import { unitPercentile } from '../shared/trade-score.mjs';
 import { ALL_ITEMS_SCOPE, unknownItem } from '../shared/items.mjs';
 
 export const FACTIONS = ['alliance', 'horde', 'neutral'];
@@ -51,7 +52,8 @@ export function reduceHouse(documents, catalog, houseId, { priceDepth = houseId 
       cumulative += units;
       if (cumulative >= group.buyoutUnits / 2) { median = price; break; }
     }
-    const quote = { ...group, buyoutAuctions: group.auctions - group.bidOnlyAuctions, minBuyout: prices[0]?.[0] ?? null, medianBuyout: median };
+    const quote = { ...group, buyoutAuctions: group.auctions - group.bidOnlyAuctions, minBuyout: prices[0]?.[0] ?? null, medianBuyout: median,
+      p5Buyout: unitPercentile(prices, group.buyoutUnits) };
     // Retain anonymous neutral price depth in the latest snapshot only. Whole-stack
     // costs remain exact; IDs and other listing details never leave this reducer.
     if (priceDepth) {
@@ -94,7 +96,7 @@ export function mergeRows(catalog, houses) {
   }
   for (const row of rows.values()) for (const faction of FACTIONS) {
     if (row.quotes[faction] === undefined) row.quotes[faction] = houses[faction]?.status === 'ok'
-      ? { minBuyout: null, medianBuyout: null, units: 0, buyoutUnits: 0, auctions: 0, buyoutAuctions: 0, bidOnlyAuctions: 0,
+      ? { minBuyout: null, medianBuyout: null, p5Buyout: null, units: 0, buyoutUnits: 0, auctions: 0, buyoutAuctions: 0, bidOnlyAuctions: 0,
         ...(faction === 'neutral' ? { priceLevels: [] } : {}) } : null;
   }
   return [...rows.values()].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name) || a.variant.localeCompare(b.variant));
