@@ -293,8 +293,8 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.deepEqual((await sales.json()).intervals, [{
     hour: salesHour, house: 113, method: 'id', version: 2, superseded: false, start: source - HOUR, end: source, elapsed: [HOUR, HOUR],
     item: { commodity: true, sold: 15, expired: 0, relisted: 0, levels: [[90, 5, 0, 0, 0], [120, 10, 0, 0, 10]],
-      // The partly bought listing cannot hold the floor, so the dearer removal is a no-floor guess.
-      ambiguous: { guessedTie: 0, guessedBelow: 0, guessedNoFloor: 10, repostSuspect: 0, expiredMaybeSold: 0 } }
+      // The partly bought listing cannot hold the floor, so the dearer removal is sold but may have expired, with no floor.
+      ambiguous: { soldMaybeExpiredAtFloor: 0, soldMaybeExpiredBelowFloor: 0, soldMaybeExpiredNoFloor: 10, repostSuspect: 0, expiredMaybeSold: 0 } }
   }]);
   const summary = await (await fetch(`/api/sales?from=${salesHour}&to=${salesHour}`)).json();
   assert.deepEqual(summary.intervals.map(({ house, sold, relisted, anomalies }) => [house, sold, relisted, anomalies]),

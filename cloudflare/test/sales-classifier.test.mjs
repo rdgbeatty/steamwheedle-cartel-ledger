@@ -88,7 +88,7 @@ test('the fill-order rule resolves commodities that could have expired', () => {
     [5, 300, 2, 30, 'LONG', true], // could not have expired: sold
     [6, 301, 9, 40, 'SHORT', true] // nothing of item 301 remains: sold
   ], [[1, 300, 5, 10, 'LONG', true]]);
-  // Guessed sales are tagged: 4 tie the floor, 3 are below it, and item 301 has no floor.
+  // Sales that may have expired are tagged: 4 at the floor, 3 below it, and item 301 has no floor.
   assert.deepEqual(entry(estimate, 300), [300, 1, 9, 7, [[8, 3, 0, 0, 3], [10, 4, 0, 0, 4], [12, 0, 7, 0, 0], [30, 2, 0, 0, 0]], 0, [4, 3, 0, 0, 0]]);
   assert.deepEqual(entry(estimate, 301), [301, 1, 9, 0, [[40, 9, 0, 0, 9]], 0, [0, 0, 9, 0, 0]]);
 });
@@ -163,7 +163,7 @@ test('equipment relists need the same variant, and expiries are never relisted',
   assert.deepEqual(entry(estimate, 800), [800, 0, 1, 1, [[900, 1, 1, 1, 0]], 1, [0, 0, 0, 0, 1]]);
 });
 
-test('a tie at the floor is tagged apart from sales below it, and same-price reposts are suspect', () => {
+test('sales at the floor are tagged apart from sales below it, and same-price reposts are suspect', () => {
   // Searing Gourd: a 3g listing stays whole while a 2-hour batch at 3g vanishes.
   const gourd = classify([[1, 900, 4, 300, 'LONG', true], [2, 900, 142, 300, 'MEDIUM', true]], [[1, 900, 4, 300, 'LONG', true]]);
   assert.deepEqual(entry(gourd, 900), [900, 1, 142, 0, [[300, 142, 0, 0, 142]], 0, [142, 0, 0, 0, 0]]);

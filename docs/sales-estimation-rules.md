@@ -21,11 +21,11 @@ This is the reference for how the project turns auction feeds into hourly **sold
 
 ## Ambiguity tags
 
-Since Dec. 11, 2026, each ID interval also records units that passed through a branch that cannot tell a purchase from another outcome. Intervals carry `ambiguity: 1`. Each item has a sixth field, `[guessedTie, guessedBelow, guessedNoFloor, repostSuspect, expiredMaybeSold]`. Each price level adds a fifth number: guessed units, the sum of the first three tags. `/api/sales` reports these as named fields under `ambiguous`. Tags are diagnostics: sold, expired and relisted units are unchanged, and the score does not use the tags yet. Earlier intervals have no tags, which means *unknown*, not zero.
+Since Dec. 11, 2026, each ID interval also records units that passed through a branch that cannot tell a purchase from another outcome. Intervals carry `ambiguity: 1`. Each item has a sixth field, `[soldMaybeExpiredAtFloor, soldMaybeExpiredBelowFloor, soldMaybeExpiredNoFloor, repostSuspect, expiredMaybeSold]`. Each price level adds a fifth number: sold units that may have expired, the sum of the first three tags. `/api/sales` reports these as named fields under `ambiguous`. Tags are diagnostics: sold, expired and relisted units are unchanged, and the score does not use the tags yet. Earlier intervals have no tags, which means *unknown*, not zero.
 
-- **`guessedTie`** (sold): the listing could have expired and was priced exactly at the floor. A listing at the same price stayed whole, which suggests nobody bought at that price. One example is the Searing Gourd seller who reposts 2-hour batches at 3g.
-- **`guessedBelow`** (sold): the listing could have expired and was priced below the floor. This fits a purchase, but the cheapest listing may simply have run out.
-- **`guessedNoFloor`** (sold): the listing could have expired, and no listing of the item stayed whole. Examples are a whole book expiring, the item vanishing, or every listing being partly bought. This is the weakest evidence.
+- **`soldMaybeExpiredAtFloor`** (sold): the listing could have expired and was priced exactly at the floor. A listing at the same price stayed whole, which suggests nobody bought at that price. One example is the Searing Gourd seller who reposts 2-hour batches at 3g.
+- **`soldMaybeExpiredBelowFloor`** (sold): the listing could have expired and was priced below the floor. This fits a purchase, but the cheapest listing may simply have run out.
+- **`soldMaybeExpiredNoFloor`** (sold): the listing could have expired, and no listing of the item stayed whole. Examples are a whole book expiring, the item vanishing, or every listing being partly bought. This is the weakest evidence.
 - **`repostSuspect`** (sold, an upper bound): the listing could not have expired, and the same item reappeared at the same or a higher price. It may be a cancel-and-repost or a reprice up. Only new units the relist rule left unmatched are used. A real sale beside an unrelated new post is also tagged.
 - **`expiredMaybeSold`** (expired): equipment that could have expired. It may have been bought.
 

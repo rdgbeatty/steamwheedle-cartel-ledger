@@ -16,12 +16,13 @@ export const LISTING_STATE_PREFIX = 'listings-';
 // treat it as superseded.
 export const ESTIMATE_VERSION = 2;
 // Ambiguity tags, added without changing ESTIMATE_VERSION so version 2 intervals stay
-// current. Per item: [guessedTie, guessedBelow, guessedNoFloor, repostSuspect,
-// expiredMaybeSold]. Each level gains guessed units (the first three summed).
+// current. Per item: [soldMaybeExpiredAtFloor, soldMaybeExpiredBelowFloor,
+// soldMaybeExpiredNoFloor, repostSuspect, expiredMaybeSold]. Each level gains units
+// sold that may have expired (the first three summed).
 // [Sales estimation rules](../../docs/sales-estimation-rules.md#ambiguity-tags)
 export const AMBIGUITY_VERSION = 1;
-export const AMBIGUITY_TAGS = ['guessedTie', 'guessedBelow', 'guessedNoFloor', 'repostSuspect', 'expiredMaybeSold'];
-const GUESSED_TIE = 0, GUESSED_BELOW = 1, GUESSED_NO_FLOOR = 2, REPOST_SUSPECT = 3, EXPIRED_MAYBE_SOLD = 4;
+export const AMBIGUITY_TAGS = ['soldMaybeExpiredAtFloor', 'soldMaybeExpiredBelowFloor', 'soldMaybeExpiredNoFloor', 'repostSuspect', 'expiredMaybeSold'];
+const MAYBE_EXPIRED_AT_FLOOR = 0, MAYBE_EXPIRED_BELOW_FLOOR = 1, MAYBE_EXPIRED_NO_FLOOR = 2, REPOST_SUSPECT = 3, EXPIRED_MAYBE_SOLD = 4;
 const STATE_VERSION = 1;
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
 
@@ -132,7 +133,7 @@ export function classifyListings(previous, book, { house, times }) {
     if (!units) return;
     const item = items.get(previous.groups[previous.series[i]][0]);
     item.tags[which] += units;
-    if (which <= GUESSED_NO_FLOOR) item.levels.get(previous.prices[i])[3] += units;
+    if (which <= MAYBE_EXPIRED_NO_FLOOR) item.levels.get(previous.prices[i])[3] += units;
   };
   const SOLD = 0, EXPIRED = 1, RELISTED = 2;
   // Listings that vanished before they could expire, by current group: sold or relisted.
@@ -180,7 +181,7 @@ export function classifyListings(previous, book, { house, times }) {
     const floor = group < 0 ? NO_FLOOR : floors[group], price = previous.prices[i];
     const sold = soldUnderFillOrder(price, floor);
     record(i, previous.quantities[i], sold ? SOLD : EXPIRED);
-    if (sold) tag(i, previous.quantities[i], floor === NO_FLOOR ? GUESSED_NO_FLOOR : price === floor ? GUESSED_TIE : GUESSED_BELOW);
+    if (sold) tag(i, previous.quantities[i], floor === NO_FLOOR ? MAYBE_EXPIRED_NO_FLOOR : price === floor ? MAYBE_EXPIRED_AT_FLOOR : MAYBE_EXPIRED_BELOW_FLOOR);
   }
   const supply = new Map();
   for (let i = 0; i < book.count; i++) {
@@ -219,7 +220,7 @@ export function classifyListings(previous, book, { house, times }) {
 
   return {
     v: ESTIMATE_VERSION, ambiguity: AMBIGUITY_VERSION, method: 'id', house, start: Math.min(...previous.times), end: Math.min(...times), elapsed,
-    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted, guessed], ...], relisted, tags]
+    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted, soldMaybeExpired], ...], relisted, tags]
     items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, relisted, levels, tags }]) =>
       [itemId, commodity, sold, expired, [...levels].sort(([a], [b]) => a - b).map(([price, counts]) => [price, ...counts]), relisted, tags]),
     buckets, anomalies
