@@ -1,6 +1,6 @@
 # Alliance → Neutral trade score spec
 
-**Status.** Agreed with the owner on Dec. 10, 2026 and ready for implementation. It replaces **Profit × volume** and its listed-stock volume filters. The implementing agent records the result in ADR 18 and rewrites the [README section](../README.md#alliance--neutral-opportunities). [Current calculation](../shared/trade.mjs) · [Trade screening decision](04-alliance-neutral-strategy.md)
+**Status.** Agreed with the owner on Dec. 10, 2026 and implemented on Dec. 11, 2026. It replaces **Profit × volume** and its listed-stock volume filters. [ADR 18](18-alliance-neutral-score.md) · [README section](../README.md#alliance--neutral-opportunities) · [Score calculation](../shared/trade-score.mjs) · [Trade screening decision](04-alliance-neutral-strategy.md)
 
 ## Goal
 

@@ -53,11 +53,10 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFi
   let clock = originalNow(), liveSnapshot = initialSnapshot;
   Date.now = () => clock;
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((match) => [match[1], new Element()]));
-  elements['price-basis'].value = 'minBuyout';
-  elements['filter-low-volume'].checked = true; elements['resale-min-volume'].value = '1000';
+  elements['resale-min-volume'].value = '1000';
   elements['browser-basis'].value = 'minBuyout'; elements['browser-listed'].checked = true;
-  elements['volume-markets'].value = 'both';
-  elements['min-volume'].value = '1000'; elements['min-unit-profit'].value = '0'; elements['min-profit-volume'].value = '1'; elements['alliance-cheaper'].checked = true;
+  elements['min-unit-profit'].value = '0'; elements['min-score'].value = '0'; elements['alliance-cheaper'].checked = true;
+  Object.assign(elements['score-share'], { value: '50' }); Object.assign(elements['score-misses'], { value: '1' }); Object.assign(elements['score-drop'], { value: '10' });
   elements['history-depth-house'].value = '110';
   Object.assign(elements['history-cycle-period'], { min: '1', max: '168' });
   const buttons = [...html.matchAll(/data-sort="([^"]+)"/g)].map((match) => {
@@ -107,7 +106,7 @@ test('hosted UI uses the snapshot and listed stock without local collection or s
     assert.equal(elements['resale-view'].hidden, false);
     assert.equal(elements['collect'].textContent, 'Refresh');
     await elements['market-tab'].trigger();
-    assert.match(elements['row-count'].textContent, /listed-stock proxy/);
+    assert.match(elements['row-count'].textContent, /^1 trade$/);
     await elements['collect'].trigger();
     assert.deepEqual(calls.map(({ path }) => path), Array(2).fill(MARKET_ORIGIN + '/api/snapshot'));
     assert.ok(calls.every(({ options }) => !options?.method));
@@ -141,11 +140,6 @@ test('trade views filter matching consecutive hourly spreads without requests or
     await elements['market-spread-hours'].trigger('input');
     assert.equal(elements.rows.children.length, 0);
     assert.match(elements['market-spread-status'].textContent, /2 paired hourly snapshots.*requires 24/);
-    elements['price-basis'].value = 'medianBuyout';
-    await elements['price-basis'].trigger('input');
-    assert.equal(elements['market-spread-hours'].disabled, true);
-    assert.equal(elements['market-spread-hours'].value, '0');
-    assert.doesNotMatch(elements.rows.textContent, /hourly observation/);
     await elements['resale-tab'].trigger();
     document.hidden = true;
     setClock(now + 5 * 3_600_000);
@@ -294,8 +288,8 @@ test('neutral resale shows profitable opportunities, sorts by profit or margin a
     await profitSort.trigger();
     assert.match(elements['resale-rows'].children.at(-1).textContent, /Iron Ore/);
     assert.equal(profitSort.closest('th').attributes['aria-sort'], 'ascending');
-    // The other page's median control cannot change the resale target or profit.
-    elements['price-basis'].value = 'medianBuyout'; await elements['price-basis'].trigger('input');
+    // The other page's score controls cannot change the resale target or profit.
+    elements['score-share'].value = '90'; await elements['score-share'].trigger('input');
     assert.match(elements['resale-rows'].children.at(-1).children[6].textContent, /2\.78 g/);
 
     const marginSort = resaleButtons.find((button) => button.dataset.resaleSort === 'expectedMargin');
@@ -316,14 +310,15 @@ test('neutral resale shows profitable opportunities, sorts by profit or margin a
 });
 
 test('summary-only snapshots require a collection and failed or unprofitable books do not suggest trades', async () => {
-  const old = marketSnapshotFixture(); delete old.neutralDepthVersion;
-  for (const row of old.rows) delete row.quotes.neutral.priceLevels;
+  const old = marketSnapshotFixture(); delete old.neutralDepthVersion; delete old.scoreVersion;
+  for (const row of old.rows) { delete row.quotes.neutral.priceLevels; delete row.quotes.alliance.priceLevels; delete row.hordeSales; }
   await withUI({ initialSnapshot: old }, async ({ elements, refreshSnapshot }) => {
     assert.equal(elements['resale-rows'].children.length, 0);
     assert.equal(elements['resale-depth-notice'].hidden, false);
     assert.match(elements['resale-depth-notice'].textContent, /older snapshot.*summary prices only/);
     await elements['market-tab'].trigger();
-    assert.equal(elements.rows.children.length, 2); // Older summaries can still rank faction opportunities.
+    assert.equal(elements.rows.children.length, 0); // Older snapshots lack the score inputs.
+    assert.match(elements['score-notice'].textContent, /predates the trade score/);
     await elements['resale-tab'].trigger();
     const failed = marketSnapshotFixture(); failed.houses.neutral.status = 'error';
     for (const row of failed.rows) row.quotes.neutral = null;
@@ -339,42 +334,76 @@ test('summary-only snapshots require a collection and failed or unprofitable boo
   });
 });
 
-test('page one filters volume and net profit and exposes both traders fee math', async () => {
+test('the score table sizes one 8-hour post with share, misses and price-drop controls', async () => {
   const initialSnapshot = marketSnapshotFixture();
-  initialSnapshot.rows.find((row) => row.id === 2770).quotes.horde.buyoutUnits = 2000;
-  await withUI({ initialSnapshot }, async ({ elements }) => {
+  await withUI({ initialSnapshot }, async ({ elements, buttons, calls, refreshSnapshot }) => {
+    const before = calls.length;
     await elements['market-tab'].trigger();
-    assert.equal(elements.rows.children.length, 2);
-    assert.match(elements['row-count'].textContent, /2 trades · listed-stock proxy/);
+    assert.equal(elements.rows.children.length, 1);
+    assert.equal(elements['score-heading'].textContent, 'Profit after 1 miss · 10% drop');
     const peace = elements.rows.children[0];
-    await peace.children[1].children[1].trigger();
-    assert.equal(elements['trade-dialog'].open, true);
-    assert.match(elements['trade-assumption'].textContent, /zero profit/);
-    assert.match(elements['trade-math'].textContent, /Horde sale fee \(5%\)−4\.5c/);
-    assert.match(elements['trade-math'].textContent, /Neutral sale fee.*−12\.83c/);
-    assert.match(elements['trade-math'].textContent, /Your profit at that neutral ask \/ unit−20\.75c/);
-    assert.match(elements['trade-detail'].textContent, /1,240 currently listed units/);
-    await elements['trade-close'].trigger();
-    assert.equal(elements['trade-dialog'].open, false);
+    assert.match(peace.textContent, /Peacebloom/);
+    assert.match(peace.children[2].textContent, /99 units/); // 8 h × 12.4 Horde sales/h.
+    assert.match(peace.children[1].textContent, /●●●●○4/); // Profit per unit covers four misses.
+    assert.match(peace.children[8].textContent, /99IDs \+ archive · 168h/);
+    assert.match(elements['score-miss-bars'].attributes['aria-label'], /0 misses: 2 trades, 1 misses: 1 trades, 2 misses: 1 trades, 3 misses: 0 trades/);
+    assert.equal(elements['score-miss-bars'].children[1].className, 'miss-bar selected');
 
-    elements['min-volume'].value = '1900'; await elements['min-volume'].trigger('input');
-    assert.equal(elements.rows.children.length, 0); // Both markets must clear the minimum.
-    elements['volume-markets'].value = 'either'; await elements['volume-markets'].trigger('input');
-    assert.equal(elements.rows.children.length, 1);
-    assert.match(elements.rows.textContent, /Copper Ore/);
-    elements['min-profit-volume'].value = '4'; await elements['min-profit-volume'].trigger('input');
-    assert.equal(elements.rows.children.length, 0);
-    await elements['reset-trade-filters'].trigger();
+    elements['score-misses'].value = '0'; await elements['score-misses'].trigger('input');
+    assert.equal(elements['score-heading'].textContent, 'Profit after 0 misses · 10% drop');
     assert.equal(elements.rows.children.length, 2);
-    elements['min-unit-profit'].value = '0.003'; await elements['min-unit-profit'].trigger('input');
-    assert.equal(elements.rows.children.length, 1);
-    assert.match(elements.rows.textContent, /Peacebloom/);
-    await elements['reset-trade-filters'].trigger();
-    elements['min-volume'].value = '-1'; await elements['min-volume'].trigger('input');
-    assert.equal(elements['trade-filter-error'].hidden, false);
+    await buttons.find((button) => button.dataset.sort === 'units').trigger();
+    assert.match(elements.rows.children[0].textContent, /Peacebloom/);
+    elements['score-misses'].value = '1'; await elements['score-misses'].trigger('input');
+
+    const share = (value) => { elements['score-share'].value = value; return elements['score-share'].trigger('input'); };
+    await share('100');
+    assert.equal(elements['score-share-value'].textContent, '100%');
+    const ownAll = elements.rows.children[0].children[4].textContent;
+    assert.match(ownAll, /trader 0c/); // At 100% the Horde trader breaks even.
+    await share('50');
+
+    await elements.rows.children[0].children[1].children.at(-1).trigger();
+    assert.equal(elements['trade-dialog'].open, true);
+    assert.match(elements['trade-levels'].textContent, /42c99413/);
+    assert.match(elements['trade-math'].textContent, /Your profit when it sells \(π = 0\.85N − Ā\)\+16\.58c/);
+    assert.match(elements['trade-math'].textContent, /Horde trader's profit \(τ = 0\.95H − N\)\+16\.58c/);
+    assert.match(elements['trade-math'].textContent, /Deposit \(D = 100% of vendor value\)\+2c/);
+    assert.match(elements['trade-detail'].textContent, /Batch cap: 99 units.*Misses \(k\): 1\. Price drop \(x\): 10%/);
+    assert.match(elements['trade-detail'].textContent, /12\.40 units\/hour over 168 covered hours/);
+    await elements['trade-close'].trigger();
+
+    elements['min-score'].value = '1'; await elements['min-score'].trigger('input');
     assert.equal(elements.rows.children.length, 0);
+    assert.match(elements.empty.textContent, /No trades match these settings/);
+    elements['min-score'].value = '-1'; await elements['min-score'].trigger('input');
+    assert.equal(elements['trade-filter-error'].hidden, false);
     await elements['reset-trade-filters'].trigger();
+    assert.equal(elements['min-score'].value, '1');
     assert.equal(elements['trade-filter-error'].hidden, true);
+    elements['min-score'].value = '0'; await elements['min-score'].trigger('input');
+    elements['min-unit-profit'].value = '0.002'; await elements['min-unit-profit'].trigger('input');
+    assert.equal(elements.rows.children.length, 0); // 16.58c is below 20c.
+    elements['min-unit-profit'].value = '0'; await elements['min-unit-profit'].trigger('input');
+
+    // Unknown deposits stay visible at zero misses; zero and unknown sales differ.
+    const states = marketSnapshotFixture();
+    const row = (id) => states.rows.find((item) => item.id === id);
+    row(2447).sellPrice = null;
+    await refreshSnapshot(states);
+    assert.equal(elements.rows.children.length, 0);
+    assert.match(elements['row-count'].textContent, /1 hidden: deposit unknown/);
+    elements['score-misses'].value = '0'; await elements['score-misses'].trigger('input');
+    elements['score-drop'].value = '0'; await elements['score-drop'].trigger('input');
+    assert.match(elements.rows.textContent, /Peacebloom.*Deposit unknown/);
+    row(2447).sellPrice = 2; row(2447).hordeSales.perHour = 0; delete row(2840).hordeSales;
+    await refreshSnapshot(states);
+    // Copper Ore scores with no drop; the unsized row always follows scored rows.
+    assert.equal(elements.rows.children.length, 2);
+    assert.match(elements.rows.children[0].textContent, /Copper Ore/);
+    assert.match(elements.rows.children[1].textContent, /Copper Bar.*Sales unknown/);
+    assert.match(elements['row-count'].textContent, /1 trade · 1 with sales unknown · 1 excluded: no estimated Horde sales/);
+    assert.equal(calls.length, before + 2); // Only the two snapshot refreshes.
   });
 });
 
@@ -498,16 +527,7 @@ test('volume toggles are independent, keep profit math and use the resale destin
     assert.equal(elements['resale-filter-error'].hidden, true);
     assert.equal(elements['resale-rows'].children.length, 3);
     await elements['market-tab'].trigger();
-    assert.equal(elements.rows.children.length, 2);
-    elements['filter-low-volume'].checked = false; await elements['filter-low-volume'].trigger('input');
-    assert.equal(elements['min-volume'].disabled, true);
-    assert.equal(elements['volume-markets'].disabled, true);
-    assert.equal(elements.rows.children.length, 3); // Copper Bar still clears the profit minimum.
-    assert.match(elements['trade-filter-summary'].textContent, /volume minimum off/);
-    await elements['reset-trade-filters'].trigger();
-    assert.equal(elements['filter-low-volume'].checked, true);
-    assert.equal(elements['min-volume'].disabled, false);
-    assert.equal(elements.rows.children.length, 2);
+    assert.equal(elements.rows.children.length, 1); // Listed stock no longer filters this tab.
     assert.equal(calls.length, before); // All filtering uses existing data.
   });
 });

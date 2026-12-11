@@ -115,3 +115,19 @@ footer { margin-top: 18px; padding-top: 12px; }
   .filters .listed-only { margin-left: 0; }
   .trade-filter-body { grid-template-columns: 1fr; }
 }
+
+/* Alliance → Neutral score controls */
+.score-controls { display: flex; gap: 28px; align-items: flex-end; flex-wrap: wrap; margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.score-controls label { min-width: 190px; }
+.score-controls label > .fine { font-size: 10px; line-height: 1.2; }
+.range-row { display: flex; align-items: center; gap: 10px; }
+.range-row input[type="range"] { flex: 1; min-height: 0; padding: 0; border: 0; background: transparent; accent-color: var(--gold); }
+.range-row output { min-width: 36px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.misses-control { display: flex; align-items: flex-end; gap: 12px; }
+.miss-bars { display: flex; align-items: flex-end; gap: 3px; height: 26px; padding-bottom: 4px; }
+.miss-bar { display: block; width: 8px; background: #4a5a5c; border-radius: 1px; }
+.miss-bar.selected { background: var(--gold); }
+.cushion { display: flex; justify-content: flex-end; align-items: center; gap: 2px; margin-top: 6px; font-size: 9px; color: var(--gold); }
+.cushion .pip-label { margin-left: 5px; font-size: 10px; color: #91a49c; }
+.method-archive, .method-both { color: #d3ca97; }
+.dialog-subhead { font-size: 12px; font-weight: 600; color: #c2cec8; margin: 18px 0 8px; }

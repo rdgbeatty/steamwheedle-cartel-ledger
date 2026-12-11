@@ -45,38 +45,43 @@
         <div class="filters">
           <label class="search">Find an item<input id="search" type="search" placeholder="Search by name or item ID…"></label>
           <details class="category-picker"><summary id="category-summary">Categories · All</summary><fieldset><legend>Include categories</legend><div id="category"></div></fieldset></details>
-          <label>Price basis<select id="price-basis"><option value="minBuyout">Minimum buyout</option><option value="medianBuyout">Weighted median buyout</option></select></label>
           <label>Profitable observations<select id="market-spread-hours" aria-describedby="market-spread-status"><option value="0">Any</option><option value="2">2 or more</option><option value="3">3 or more</option><option value="6">6 or more</option><option value="12">12 or more</option><option value="24">24 or more</option><option value="48">48 or more</option></select></label>
-          <label class="checkbox volume-toggle"><input id="filter-low-volume" type="checkbox" checked aria-describedby="market-volume-hint"> Filter low volume <span id="market-volume-hint" class="fine">≥1,000 units</span></label>
           <details id="trade-filters" class="trade-filters">
             <summary>Trade filters <span id="trade-filter-summary" class="fine"></span></summary>
             <div class="trade-filter-body">
               <label class="checkbox"><input id="alliance-cheaper" type="checkbox" checked> Alliance price below Horde</label>
-              <label>Minimum units per market<input id="min-volume" type="number" min="0" step="1" value="1000"></label>
-              <label>Apply volume minimum to<select id="volume-markets"><option value="both">Both Alliance and Horde</option><option value="either">Either faction market</option></select></label>
               <label>Minimum profit / unit (g)<input id="min-unit-profit" type="number" min="0" step="0.0001" value="0"></label>
-              <label>Minimum profit × volume (g)<input id="min-profit-volume" type="number" min="0" step="0.01" value="1"></label>
+              <label>Minimum score (g)<input id="min-score" type="number" min="0" step="0.01" value="1"></label>
               <button id="reset-trade-filters" type="button">Reset defaults</button>
-              <p class="fine">Both fees are included. Profit is an upper bound before the other trader's earnings. Stock measures currently listed units and serves as an activity proxy.</p>
+              <p class="fine">Scores use minimum-buyout ladders: the Alliance levels in the batch and the Horde 5th-percentile ask. Profitable observations screens for steady trades.</p>
             </div>
           </details>
           <span id="row-count" class="fine"></span>
         </div>
+        <div class="score-controls" aria-label="Score settings">
+          <label>Your share <span class="fine">of the profit per unit</span><span class="range-row"><input id="score-share" type="range" min="0" max="100" step="5" value="50" aria-describedby="score-share-value"><output id="score-share-value">50%</output></span></label>
+          <div class="misses-control">
+            <label>Misses <span class="fine">failed 8-hour posts</span><span class="range-row"><input id="score-misses" type="range" min="0" max="5" step="1" value="1" aria-describedby="score-misses-value"><output id="score-misses-value">1</output></span></label>
+            <div id="score-miss-bars" class="miss-bars" role="img"></div>
+          </div>
+          <label>Price drop <span class="fine">before the post sells</span><span class="range-row"><input id="score-drop" type="range" min="0" max="50" step="1" value="10" aria-describedby="score-drop-value"><output id="score-drop-value">10%</output></span></label>
+        </div>
         <p id="market-spread-status" class="fine" aria-live="polite" hidden></p>
         <p id="trade-filter-error" class="notice error" hidden></p>
+        <p id="score-notice" class="notice" hidden></p>
         <div class="table-scroll">
           <table class="trade-table">
             <thead><tr>
               <th><button class="sort" data-sort="name">Item <span>↕</span></button></th>
-              <th class="numeric" aria-sort="descending"><button class="sort" data-sort="profitVolume" title="Fee-adjusted maximum profit per unit × smaller faction volume. An opportunity ceiling, not guaranteed profit or neutral sales/day.">Profit × volume ⓘ <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="unitProfit" title="Horde ask × 0.95 × 0.85 − Alliance cost. The other trader earns zero at this ceiling.">After fees / unit <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="margin" title="Maximum profit after both fees divided by the gross neutral sale price at the trade ceiling">Margin <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="alliance" id="alliance-heading">Alliance <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="allianceVolume" title="Sort by the volume used for filtering and scoring: estimated sales/day or listed-stock fallback">Stock / sales <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="horde" id="horde-heading">Horde <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="hordeVolume" title="Sort by the volume used for filtering and scoring: estimated sales/day or listed-stock fallback">Stock / sales <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="neutral" id="neutral-heading">Neutral <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="neutralUnits" title="Sort by neutral-house units currently offered with a buyout">Stock / offers <span>↕</span></button></th>
+              <th class="numeric" aria-sort="descending"><button class="sort" data-sort="score" title="Gold from one 8-hour Blackwater post after the chosen misses and price drop. Pips show how many misses the profit per unit covers."><span id="score-heading">Profit after 1 miss · 10% drop</span> <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="units" title="Units bought from the cheapest Alliance levels, capped at 8 hours of estimated Horde sales, and their Alliance cost">Batch <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="listAt" title="Neutral list price that gives you the chosen share of the profit per unit">List at <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="ownProfit" title="Your profit per unit when the post sells, and the Horde-side trader's profit per unit">Profit / unit <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="margin" title="Your profit per unit divided by the neutral list price">Margin <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="alliance" id="alliance-heading" title="Alliance minimum buyout and buyout stock">Alliance <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="horde" id="horde-heading" title="Horde 5th-percentile buyout ask, weighted by units, and buyout stock">Horde 5% ask <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="hordeSales" title="Estimated Horde units sold in 8 hours over the last 7 days. Estimates are lower bounds.">Horde sales / 8h <span>↕</span></button></th>
+              <th class="numeric"><button class="sort" data-sort="neutral" id="neutral-heading" title="Current neutral minimum ask: competing Blackwater offers">Neutral min <span>↕</span></button></th>
             </tr></thead>
             <tbody id="rows"></tbody>
           </table>
@@ -174,6 +179,9 @@
     <dialog id="trade-dialog" class="profit-dialog" aria-labelledby="trade-title" aria-describedby="trade-assumption">
       <div class="section-header"><h2 id="trade-title">Trade opportunity</h2><button id="trade-close" aria-label="Close trade math">Close ×</button></div>
       <p id="trade-assumption" class="fine"></p>
+      <h3 class="dialog-subhead">Alliance levels in the batch</h3>
+      <div class="table-scroll"><table class="trade-math-table"><thead><tr><th class="numeric">Unit ask</th><th class="numeric">Buy</th><th class="numeric">Listed</th><th class="numeric">Gain / unit</th></tr></thead><tbody id="trade-levels"></tbody></table></div>
+      <h3 class="dialog-subhead">Per unit</h3>
       <div class="table-scroll"><table class="trade-math-table"><tbody id="trade-math"></tbody></table></div>
       <p id="trade-detail" class="fine"></p>
     </dialog>

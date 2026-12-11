@@ -37,23 +37,32 @@ The click-open **ⓘ** beside each profit shows a table of profitable price leve
 
 ## Alliance → Neutral opportunities
 
-The owner can move goods between Alliance and neutral, but cannot transfer them to a Horde character. Horde prices are a reference for an independent trader's onward resale. This page uses editable **filters**, without imposing a trader buffer or adding a desired margin to estimated profit.
+The owner can move goods between Alliance and neutral, but cannot transfer them to a Horde character. An independent Horde-side trader buys the owner's Blackwater post and resells it on Horde. Each row is scored by the gold the owner would make from **one 8-hour Blackwater post**, after the cost of failed posts and an adverse price move. [Score spec](docs/alliance-neutral-score-spec.md) · [ADR 18](docs/18-alliance-neutral-score.md)
 
-Defaults require Alliance's price below Horde's, **1,000 units on both faction markets**, positive profit after both fees and at least **1g of profit × volume**. The visible **Filter low volume** checkbox starts enabled; unchecking it removes the volume minimum but keeps the profit filters and volume multiplier. Expand **Trade filters** to change minimum units, both/either-market matching, minimum profit per unit and minimum profit × volume, or restore defaults. Minimum buyout is the initial price basis; the optional median basis updates all page-one comparisons and calculations.
-
-**Profit × volume**, ranked largest first and shown beside the item, is:
+Three controls sit above the table. **Your share** *r* sets how the profit per unit is divided with the Horde-side trader; 50% gives both the same gold per unit. **Misses** *k* (0–5) charges failed posts. Bars beside it show how many trades qualify at each setting. **Price drop** *x* (0–50%) stresses the neutral price. The defaults are 50%, 1 miss and 10%.
 
 ```text
-maximum neutral price = Horde ask × 0.95  (other trader breaks even)
-maximum profit for you / unit = maximum neutral price × 0.85 − Alliance cost
-profit × volume = maximum profit / unit × min(Alliance volume, Horde volume)
+H = Horde 5th-percentile unit ask   (5% of listed Horde units are cheaper)
+Ā = average cost of the Alliance batch
+N = (0.95·r·H + (1 − r)·Ā) / (0.85 + 0.15·r)   neutral list price
+π = 0.85·N − Ā                                 your profit per unit when the post sells
+τ = 0.95·H − N                                 the Horde trader's profit per unit
+D = vendor sell price                          8-hour Blackwater deposit per unit
+M = D + 0.05·Ā                                 one miss: lost deposit, then sold back on Alliance
+Score = units × (π − k·M − 0.85·x·N)
 ```
 
-This is a **ceiling on your opportunity**, not your realized profit or an assumption that another trader will accept zero earnings. Both cuts use their actual sale-price bases. Your own profit at a chosen neutral price N is `0.85 × N − Alliance cost`; the other trader's is `0.95 × Horde ask − N`. Click **ⓘ** to see the fee calculation, the multiplier and both traders' margins at the current neutral minimum, which may be negative. Missing neutral prices do not prevent a faction opportunity score; they leave the current-neutral-price scenario unknown.
+The batch takes the cheapest Alliance units that add to the score, up to **8 hours of estimated Horde sales**. Neutral sales do not limit it, because trading into inactive markets is part of the strategy. Pips under the score show the **miss cushion** π / M, the number of failed posts one sale covers. The deposit rate is a community measurement, not confirmed by Blizzard. [wowfah measurements](https://wowfah.com/guides/wow-forever-auction-house-cut-and-deposit)
 
-The volume multiplier is the smaller of the **Alliance and Horde listed buyout stock**. The volume filter can check both faction markets or either one. The score measures an opportunity ceiling using the available supply.
+Horde sales are 7-day estimates from consecutive auction feeds, recorded as units sold per hour. Commodities before Dec. 11, 2026 use the temporary **archive** estimate. A cancel-and-repost at a lower price counts as a relist, so **sold units are a lower bound**. [Sales estimation rules](docs/sales-estimation-rules.md)
 
-**Margin** divides the maximum profit per unit after both fees by the gross neutral sale price at the trade ceiling. Each market's price and stock share a group in the table. Profit scores use three significant figures in gold. Profit and margin sort at full precision. Deposits, relisting, price changes and neutral sell-through are outside this score. [Trade screening decision](docs/04-alliance-neutral-strategy.md)
+The table shows the batch with its Alliance cost, the neutral list price *N*, both traders' profit per unit and margin π / N. It also shows Alliance and Horde prices with their stock, Horde sales per 8 hours with the estimate method, and the neutral minimum ask, which shows competing offers. **ⓘ** opens the batch levels and the full derivation. Rows that cannot be scored follow these rules:
+
+- **Sales unknown:** there is no estimate in the last 7 days. These rows are listed after scored rows, with the reason.
+- **No estimated Horde sales:** the batch cap is zero. These rows are excluded and counted in the summary line.
+- **Deposit unknown:** the item has no vendor value. These rows are scored at 0 misses and hidden above 0.
+
+**Trade filters** keep categories, search, Alliance price below Horde, minimum profit per unit and a **minimum score** (1g by default). **Profitable observations** serves as the steady-trade screen until the spike-versus-steady decision is made. Scores use minimum-buyout ladders, so this tab has no price-basis selector. [Trade screening decision](docs/04-alliance-neutral-strategy.md)
 
 The catalog queries **Forever's static item search across all classes**. Live exploration found that an unfiltered search returns 1,000 results with `resultCountCapped: true` despite `pageCount: 1`. Collection therefore traverses ascending item-ID ranges (`orderby=id`, `id=[lastId+1,]`, 1,000 results/request), rather than treating the first page as complete. Repeated or unordered IDs, malformed responses and range failures abort catalog publication. No per-item metadata request or Retail/Classic fallback is used. Names ending in **Ore** receive the Ores filter label, but naming/category rules never exclude items. Bars, stones, other trade goods and all other classes are included.
 
@@ -71,7 +80,6 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 
 ## To do
 
-- Implement the [Alliance → Neutral trade score](docs/alliance-neutral-score-spec.md). The ID classifier, vendor values, archive backfill and snapshot fields are built; the Pages table remains.
 - **2027-03-10:** Retire the temporary archive sales estimator: delete `shared/archive-sales.mjs`, the collector's `backfillSales` and `/api/collector/backfill`, and the **archive** method badge. The auction-ID classifier started on 2026-12-10. [Archive estimator](docs/alliance-neutral-score-spec.md#archive-estimator-temporary)
 - After the ID-based sales classifier ships, build [neutral route activity](docs/neutral-route-activity.md).
 - Decide how Alliance → Neutral should treat Horde price spikes versus steady trades. [Deferred items](docs/alliance-neutral-score-spec.md#deferred)

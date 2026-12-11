@@ -17,5 +17,9 @@ export const siteAssets = [
   'shared/resale.mjs',
   'shared/trade.mjs',
   'shared/spread-persistence.mjs',
-  'shared/items.mjs'
+  'shared/items.mjs',
+  'shared/trade-score.mjs',
+  'shared/archive-sales.mjs',
+  'shared/fill-order.mjs',
+  'shared/relist.mjs'
 ];
