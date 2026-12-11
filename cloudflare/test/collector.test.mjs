@@ -273,12 +273,12 @@ test('Workers replay streams books, commits history and preserves the last good 
   // A partial fill sells 5. The dearer SHORT listing could have expired, but no cheaper
   // listing stayed whole, so the fill-order rule counts it as sold.
   assert.deepEqual((await sales.json()).intervals, [{
-    hour: salesHour, house: 113, method: 'id', start: source - HOUR, end: source, elapsed: [HOUR, HOUR],
-    item: { commodity: true, sold: 15, expired: 0, levels: [[90, 5, 0], [120, 10, 0]] }
+    hour: salesHour, house: 113, method: 'id', version: 2, superseded: false, start: source - HOUR, end: source, elapsed: [HOUR, HOUR],
+    item: { commodity: true, sold: 15, expired: 0, relisted: 0, levels: [[90, 5, 0, 0], [120, 10, 0, 0]] }
   }]);
   const summary = await (await fetch(`/api/sales?from=${salesHour}&to=${salesHour}`)).json();
-  assert.deepEqual(summary.intervals.map(({ house, sold, anomalies }) => [house, sold, anomalies]),
-    [[110, 15, 0], [113, 15, 0], [116, 15, 0]]);
+  assert.deepEqual(summary.intervals.map(({ house, sold, relisted, anomalies }) => [house, sold, relisted, anomalies]),
+    [[110, 15, 0, 0], [113, 15, 0, 0], [116, 15, 0, 0]]);
   assert.equal(summary.intervals[0].buckets.missing[1][1], 1);
   assert.equal((await fetch('/api/sales?from=0&to=1')).status, 400);
 

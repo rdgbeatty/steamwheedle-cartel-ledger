@@ -5,7 +5,7 @@ import { HISTORY_BATCH_HOURS } from '../../shared/market.mjs';
 import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
 import { COMMODITY_BOOKS_PATH, commodityQuery, selectCommodities } from './commodity-books.mjs';
-import { decodeEstimate } from './sales-classifier.mjs';
+import { decodeEstimate, ESTIMATE_VERSION } from './sales-classifier.mjs';
 
 export { MarketCollector };
 
@@ -74,16 +74,19 @@ export class BookDay extends DurableObject {
       CREATE TABLE IF NOT EXISTS keys_created(hour INTEGER PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS sales(
       hour INTEGER, house INTEGER, method TEXT, start INTEGER, finish INTEGER, body BLOB, PRIMARY KEY(hour,house,method,start))`);
+    // Version 1 estimates predate the relist rule.
+    if (!this.sql.exec('PRAGMA table_info(sales)').toArray().some(({ name }) => name === 'version'))
+      this.sql.exec('ALTER TABLE sales ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
   }
   hasSales() {
     return this.sql.exec("SELECT 1 FROM sqlite_master WHERE name='sales'").toArray().length > 0;
   }
   // Hourly sales estimates share the market books' hour keys and 90-day expiry.
-  async writeSales({ house, method, start, end }, body) {
+  async writeSales({ house, method, start, end, version }, body) {
     const hour = Math.floor(end / HOUR);
     if (!HOUSES.includes(house) || !['id', 'archive'].includes(method) || !Number.isSafeInteger(start) ||
         !Number.isSafeInteger(end) || start >= end || hour <= hourNow() - 2160 || end > Date.now() + 60000 ||
-        !(body?.length > 0) || body.length > MAX_BOOK)
+        !Number.isSafeInteger(version) || version < 1 || !(body?.length > 0) || body.length > MAX_BOOK)
       throw new PublicationError('Invalid sales estimate', 400);
     return this.ctx.blockConcurrencyWhile(async () => {
       this.ensureSchema();
@@ -92,14 +95,17 @@ export class BookDay extends DurableObject {
       const encrypted = await seal(key, body);
       if ((await this.ctx.storage.getAlarm()) === null)
         await this.ctx.storage.setAlarm((Math.floor(hour / 24) + 1) * DAY + 90 * DAY);
-      this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?,?,?)', hour, house, method, start, end, encrypted);
+      this.sql.exec('INSERT OR REPLACE INTO sales(hour,house,method,start,finish,body,version) VALUES(?,?,?,?,?,?,?)',
+        hour, house, method, start, end, encrypted, version);
       return { stored: true };
     });
   }
-  // Earliest auction-ID interval start per house in this day, for the archive backfill.
+  // Earliest current-version auction-ID interval start per house in this day, for the
+  // archive backfill. Superseded version 1 intervals may be backfilled.
   classifierStarts() {
     if (!this.hasSales()) return {};
-    return Object.fromEntries(this.sql.exec("SELECT house, min(start) AS start FROM sales WHERE method='id' GROUP BY house")
+    this.ensureSchema();
+    return Object.fromEntries(this.sql.exec("SELECT house, min(start) AS start FROM sales WHERE method='id' AND version>=? GROUP BY house", ESTIMATE_VERSION)
       .toArray().map(({ house, start }) => [house, start]));
   }
   // One house-hour's commodity ladders for the temporary archive estimator.
@@ -128,7 +134,8 @@ export class BookDay extends DurableObject {
       if (hour <= hourNow() - 2160) continue;
       const key = this.keys.get(hour);
       if (!key) throw Error('Publication key temporarily unavailable.');
-      result.push({ hour, ...decodeEstimate(bytes(await open(key, body))) });
+      const estimate = decodeEstimate(bytes(await open(key, body)));
+      result.push({ hour, ...estimate, v: estimate.v ?? 1 });
     }
     return result;
   }
@@ -490,14 +497,16 @@ async function serveSales(p, env) {
   } catch {
     return historyJson({ error: 'Sales estimates are temporarily unavailable' }, 502);
   }
-  const intervals = estimates.map(({ hour, house, method, start, end, elapsed, anomalies, buckets, items }) => {
-    const interval = { hour, house, method, start, end, elapsed };
+  // Version 1 intervals predate the relist rule and report relisted as null.
+  const intervals = estimates.map(({ hour, house, method, v, start, end, elapsed, anomalies, buckets, items }) => {
+    const interval = { hour, house, method, version: v, superseded: v < ESTIMATE_VERSION, start, end, elapsed };
     if (item === null) {
       Object.assign(interval, { anomalies, buckets, items: items.length,
-        sold: items.reduce((sum, row) => sum + row[2], 0), expired: items.reduce((sum, row) => sum + row[3], 0) });
+        sold: items.reduce((sum, row) => sum + row[2], 0), expired: items.reduce((sum, row) => sum + row[3], 0),
+        relisted: v < 2 ? null : items.reduce((sum, row) => sum + row[5], 0) });
     } else {
       const row = items.find(([id]) => id === item);
-      interval.item = row ? { commodity: row[1] === 1, sold: row[2], expired: row[3], levels: row[4] } : null;
+      interval.item = row ? { commodity: row[1] === 1, sold: row[2], expired: row[3], relisted: v < 2 ? null : row[5], levels: row[4] } : null;
     }
     return interval;
   });

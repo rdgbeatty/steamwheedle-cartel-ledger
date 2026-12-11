@@ -18,6 +18,7 @@ Rank each opportunity by the gold the owner would make from **one 8-hour Blackwa
 - **Sales estimation** uses an auction-ID classifier for new hours and an archive estimator only for earlier hours. Keep the archive estimator separate so it can be deleted within 90 days of the classifier's start.
 - **Retention.** Retain hourly sales estimates for 90 days, like the market books. Keep auction IDs and time-left values only until the next feed has been compared, for 24 hours at most. They must never remain in any copy for more than 30 days. [Retention decision](05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
 - **Unknown vendor value.** Show "Deposit unknown". The row stays visible at zero misses and is hidden when the misses slider is above zero. The owner will review the gap once the site is live.
+- **Relists (2026-12-11).** A listing that could not have expired and disappears while new listings of the same item appear at a lower price counts as relisted, not sold. Track relisted units per hour in both estimators. [ADR 18](18-alliance-neutral-score.md)
 - **Neutral route activity** is a separate follow-up. [Neutral route activity](neutral-route-activity.md)
 
 ## Score

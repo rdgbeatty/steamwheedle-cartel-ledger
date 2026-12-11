@@ -162,7 +162,7 @@ export class MarketCollector extends DurableObject {
     else await this.env.EXPIRY.delete(key);
     if (!estimate) return !expiration ? 'expired' : problem === 'missing' ? 'started' : 'restarted';
     const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(estimate.end / DAY));
-    await day.writeSales({ house, method: 'id', start: estimate.start, end: estimate.end }, encodeEstimate(estimate));
+    await day.writeSales({ house, method: 'id', start: estimate.start, end: estimate.end, version: estimate.v }, encodeEstimate(estimate));
     return 'estimated';
   }
 
@@ -188,7 +188,7 @@ export class MarketCollector extends DurableObject {
         classifierStart: (house) => starts[house] ?? null,
         readBook: (house, hour) => day(hour).archiveBook(house, hour, selection.items),
         write: (house, estimate) => day(Math.floor(estimate.end / HOUR))
-          .writeSales({ house, method: ARCHIVE_METHOD, start: estimate.start, end: estimate.end }, encodeEstimate(estimate))
+          .writeSales({ house, method: ARCHIVE_METHOD, start: estimate.start, end: estimate.end, version: estimate.v }, encodeEstimate(estimate))
       });
       return { status: 'backfilled', from, to, houses: report };
     } catch (error) {

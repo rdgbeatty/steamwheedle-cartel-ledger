@@ -7,9 +7,11 @@
 // Archive estimator: for two consecutive observed commodity books of one house, the
 // cheapest previous price level whose quantity did not fall is the fill-order floor.
 // Decreases below it count as sold. Decreases at or above it were cancelled, expired or
-// repriced. It overcounts cheap expiries and cancellations and undercounts refilled
-// levels and listings posted and bought within the hour.
+// repriced. A sold decrease matched by new units at a lower price counts as relisted,
+// under the shared relist rule. It still overcounts cheap expiries and undercounts
+// refilled levels and listings posted and bought within the hour.
 import { lowerFloor, NO_FLOOR, soldUnderFillOrder } from './fill-order.mjs';
+import { matchRelists } from './relist.mjs';
 
 export const ARCHIVE_METHOD = 'archive';
 export const ARCHIVE_BADGE = { label: 'archive', title: 'Estimated from hourly price ladders before auction-ID tracking began. Less precise; retires by Mar. 10, 2027.' };
@@ -18,34 +20,43 @@ export const ARCHIVE_MAX_HOURS = 24;
 
 // levels: [[unitAsk, quantity], ...] in ascending price order.
 export function archiveItemEstimate(previous, current) {
-  const now = new Map();
+  const now = new Map(), before = new Map(previous);
   for (const [price, quantity] of current ?? []) now.set(price, quantity);
   let floor = NO_FLOOR;
   for (const [price, quantity] of previous) if ((now.get(price) ?? 0) >= quantity) floor = lowerFloor(floor, price);
-  let sold = 0, removed = 0;
-  const levels = [];
+  const changes = [];
   for (const [price, quantity] of previous) {
     const decrease = quantity - (now.get(price) ?? 0);
-    if (decrease <= 0) continue;
-    const isSold = soldUnderFillOrder(price, floor);
-    if (isSold) sold += decrease;
-    else removed += decrease;
-    levels.push([price, isSold ? decrease : 0, isSold ? 0 : decrease]);
+    if (decrease > 0) changes.push([price, decrease, soldUnderFillOrder(price, floor)]);
   }
-  return { sold, removed, levels };
+  const supply = [];
+  for (const [price, quantity] of now) if (quantity > (before.get(price) ?? 0)) supply.push([price, quantity - (before.get(price) ?? 0)]);
+  const sold = changes.filter(([, , isSold]) => isSold);
+  const relisted = matchRelists(sold.map(([price, units]) => [price, units]), supply);
+  const result = { sold: 0, removed: 0, relisted: 0, levels: [] };
+  let n = 0;
+  for (const [price, decrease, isSold] of changes) {
+    const relist = isSold ? relisted[n++] : 0;
+    const counts = isSold ? [decrease - relist, 0, relist] : [0, decrease, 0];
+    result.sold += counts[0];
+    result.removed += counts[1];
+    result.relisted += counts[2];
+    result.levels.push([price, ...counts]);
+  }
+  return result;
 }
 
 // books: [[itemId, levels], ...] for commodity base items only. Same record shape as an
-// ID estimate; the fourth column holds units removed without a sale, not confirmed expiries.
+// ID estimate; the expired columns hold units removed without a sale, not confirmed expiries.
 export function archiveEstimate({ house, previous, current }) {
   const now = new Map(current.books);
   const items = [];
   for (const [itemId, levels] of previous.books) {
-    const { sold, removed, levels: changes } = archiveItemEstimate(levels, now.get(itemId));
-    if (changes.length) items.push([itemId, 1, sold, removed, changes]);
+    const { sold, removed, relisted, levels: changes } = archiveItemEstimate(levels, now.get(itemId));
+    if (changes.length) items.push([itemId, 1, sold, removed, changes, relisted]);
   }
   return {
-    v: 1, method: ARCHIVE_METHOD, house, start: previous.source, end: current.source,
+    v: 2, method: ARCHIVE_METHOD, house, start: previous.source, end: current.source,
     elapsed: [current.source - previous.source, current.source - previous.source], items, anomalies: 0
   };
 }

@@ -7,11 +7,14 @@
 import { Buffer } from 'node:buffer';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { lowerFloor, NO_FLOOR, soldUnderFillOrder } from '../../shared/fill-order.mjs';
+import { matchRelists } from '../../shared/relist.mjs';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 export const LISTING_STATE_TTL = 24 * HOUR;
 export const LISTING_STATE_PREFIX = 'listings-';
-export const ESTIMATE_VERSION = 1;
+// Version 2 adds relisted units. Version 1 counted cancel-and-repost as sold; readers
+// treat it as superseded.
+export const ESTIMATE_VERSION = 2;
 const STATE_VERSION = 1;
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
 
@@ -104,16 +107,21 @@ export function classifyListings(previous, book, { house, times }) {
     moves: [square(), square()]
   };
   let anomalies = 0;
-  const record = (i, units, sold) => {
+  const outcomes = ['sold', 'expired', 'relisted'];
+  const record = (i, units, outcome) => {
+    if (!units) return;
     const itemId = previous.groups[previous.series[i]][0];
     let item = items.get(itemId);
-    if (!item) items.set(itemId, item = { commodity: previous.flags[i] >> 3 & 1, sold: 0, expired: 0, levels: new Map() });
+    if (!item) items.set(itemId, item = { commodity: previous.flags[i] >> 3 & 1, sold: 0, expired: 0, relisted: 0, levels: new Map() });
     const price = previous.prices[i];
     let level = item.levels.get(price);
-    if (!level) item.levels.set(price, level = [0, 0]);
-    level[sold ? 0 : 1] += units;
-    item[sold ? 'sold' : 'expired'] += units;
+    if (!level) item.levels.set(price, level = [0, 0, 0]);
+    level[outcome] += units;
+    item[outcomes[outcome]] += units;
   };
+  const SOLD = 0, EXPIRED = 1, RELISTED = 2;
+  // Listings that vanished before they could expire, by current group: sold or relisted.
+  const removed = new Map();
 
   for (let i = 0; i < previous.count; i++) {
     const kind = previous.flags[i] >> 3 & 1, bucket = previous.flags[i] & 7;
@@ -129,7 +137,7 @@ export function classifyListings(previous, book, { house, times }) {
         anomalies++;
       } else if (change > 0) {
         // A commodity listing can be partly bought. Cancellation removes the whole listing.
-        record(i, change, true);
+        record(i, change, SOLD);
       } else if (kind) {
         floors[book.series[slot]] = lowerFloor(floors[book.series[slot]], price);
       }
@@ -137,23 +145,42 @@ export function classifyListings(previous, book, { house, times }) {
     }
     buckets.missing[kind][bucket]++;
     if (!price) continue;
-    if (MIN_REMAINING[bucket] > elapsed[kind] + SOURCE_MARGIN) record(i, previous.quantities[i], true);
-    else if (kind) deferred.push(i);
-    else record(i, previous.quantities[i], false);
+    if (MIN_REMAINING[bucket] > elapsed[kind] + SOURCE_MARGIN) {
+      const group = groupMap[previous.series[i]];
+      if (group < 0) record(i, previous.quantities[i], SOLD);
+      else {
+        if (!removed.has(group)) removed.set(group, []);
+        removed.get(group).push(i);
+      }
+    } else if (kind) deferred.push(i);
+    else record(i, previous.quantities[i], EXPIRED);
   }
   for (const i of deferred) {
     const group = groupMap[previous.series[i]];
-    record(i, previous.quantities[i], soldUnderFillOrder(previous.prices[i], group < 0 ? NO_FLOOR : floors[group]));
+    record(i, previous.quantities[i], soldUnderFillOrder(previous.prices[i], group < 0 ? NO_FLOOR : floors[group]) ? SOLD : EXPIRED);
   }
+  const supply = new Map();
   for (let i = 0; i < book.count; i++) {
     const slot = book.order[i];
-    if (!seen[slot]) buckets.fresh[book.flags[slot] >> 3 & 1][book.flags[slot] & 7]++;
+    if (seen[slot]) continue;
+    buckets.fresh[book.flags[slot] >> 3 & 1][book.flags[slot] & 7]++;
+    if (!book.total[slot] || !removed.has(book.series[slot])) continue;
+    if (!supply.has(book.series[slot])) supply.set(book.series[slot], []);
+    supply.get(book.series[slot]).push([book.total[slot] / book.quantities[slot], book.quantities[slot]]);
+  }
+  for (const [group, indexes] of removed) {
+    const relisted = matchRelists(indexes.map((i) => [previous.prices[i], previous.quantities[i]]), supply.get(group) ?? []);
+    indexes.forEach((i, n) => {
+      record(i, relisted[n], RELISTED);
+      record(i, previous.quantities[i] - relisted[n], SOLD);
+    });
   }
 
   return {
     v: ESTIMATE_VERSION, method: 'id', house, start: Math.min(...previous.times), end: Math.min(...times), elapsed,
-    items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, levels }]) =>
-      [itemId, commodity, sold, expired, [...levels].sort(([a], [b]) => a - b).map(([price, [s, e]]) => [price, s, e])]),
+    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted], ...], relisted]
+    items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, relisted, levels }]) =>
+      [itemId, commodity, sold, expired, [...levels].sort(([a], [b]) => a - b).map(([price, counts]) => [price, ...counts]), relisted]),
     buckets, anomalies
   };
 }

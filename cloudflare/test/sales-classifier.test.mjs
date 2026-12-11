@@ -6,6 +6,7 @@ import {
   listingStateExpiry, LISTING_STATE_TTL
 } from '../live/sales-classifier.mjs';
 import { lowerFloor, NO_FLOOR, soldUnderFillOrder } from '../../shared/fill-order.mjs';
+import { matchRelists } from '../../shared/relist.mjs';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const T0 = Date.UTC(2026, 11, 10, 12);
@@ -61,7 +62,7 @@ test('listing state round-trips without loss', () => {
 
 test('a lower commodity quantity counts the decrease as sold', () => {
   const estimate = classify([[1, 100, 10, 50, 'LONG', true]], [[1, 100, 6, 50, 'LONG', true]]);
-  assert.deepEqual(entry(estimate, 100), [100, 1, 4, 0, [[50, 4, 0]]]);
+  assert.deepEqual(entry(estimate, 100), [100, 1, 4, 0, [[50, 4, 0, 0]], 0]);
   assert.equal(estimate.anomalies, 0);
 });
 
@@ -87,21 +88,21 @@ test('the fill-order rule resolves commodities that could have expired', () => {
     [5, 300, 2, 30, 'LONG', true], // could not have expired: sold
     [6, 301, 9, 40, 'SHORT', true] // nothing of item 301 remains: sold
   ], [[1, 300, 5, 10, 'LONG', true]]);
-  assert.deepEqual(entry(estimate, 300), [300, 1, 9, 7, [[8, 3, 0], [10, 4, 0], [12, 0, 7], [30, 2, 0]]]);
-  assert.deepEqual(entry(estimate, 301), [301, 1, 9, 0, [[40, 9, 0]]]);
+  assert.deepEqual(entry(estimate, 300), [300, 1, 9, 7, [[8, 3, 0, 0], [10, 4, 0, 0], [12, 0, 7, 0], [30, 2, 0, 0]], 0]);
+  assert.deepEqual(entry(estimate, 301), [301, 1, 9, 0, [[40, 9, 0, 0]], 0]);
 });
 
 test('a partly bought cheaper listing does not hold the floor', () => {
   const estimate = classify([[1, 300, 5, 10, 'LONG', true], [2, 300, 4, 12, 'SHORT', true]],
     [[1, 300, 2, 10, 'LONG', true]]);
-  assert.deepEqual(entry(estimate, 300), [300, 1, 7, 0, [[10, 3, 0], [12, 4, 0]]]);
+  assert.deepEqual(entry(estimate, 300), [300, 1, 7, 0, [[10, 3, 0, 0], [12, 4, 0, 0]], 0]);
 });
 
 test('variants of one base item aggregate, and changed listings count as anomalies', () => {
   const estimate = classify([
     [1, 400, 1, 500, 'LONG', false, 11], [2, 400, 1, 700, 'LONG', false, 12], [3, 400, 1, 800, 'LONG', false]
   ], [[3, 400, 1, 850, 'LONG', false]]);
-  assert.deepEqual(entry(estimate, 400), [400, 0, 2, 0, [[500, 1, 0], [700, 1, 0]]]);
+  assert.deepEqual(entry(estimate, 400), [400, 0, 2, 0, [[500, 1, 0, 0], [700, 1, 0, 0]], 0]);
   assert.equal(estimate.anomalies, 1);
 });
 
@@ -131,4 +132,29 @@ test('previous state expires within 24 hours of its oldest source', () => {
   // Even a state read before KV removes it is refused once it is 24 hours old.
   const previous = state([[1, 600, 1, 5, 'LONG', true]], [T0, T0]);
   assert.equal(intervalProblem(previous, { house: 113, version: 'b', times: [T0 + HOUR, T0 + HOUR] }, T0 + LISTING_STATE_TTL), 'expired');
+});
+
+test('relist matching pairs removed units with cheaper new units, cheapest first', () => {
+  assert.deepEqual(matchRelists([[20, 5], [10, 4]], [[9, 3], [15, 10]]), [5, 3]);
+  assert.deepEqual(matchRelists([[10, 4]], [[10, 4], [12, 1]]), [0]);
+  assert.deepEqual(matchRelists([[10, 4]], []), [0]);
+  // A cheap candidate cannot use supply priced above it; a dearer one can.
+  assert.deepEqual(matchRelists([[10, 2], [30, 2]], [[20, 2]]), [0, 2]);
+});
+
+test('a listing that could not expire and reappears cheaper counts as relisted', () => {
+  const estimate = classify([
+    [1, 700, 20, 50, 'LONG', true], // cancelled and reposted at 45: relisted
+    [2, 700, 10, 60, 'VERY_LONG', true], // only 5 cheaper new units remain: 5 relisted, 5 sold
+    [3, 700, 4, 40, 'LONG', true] // nothing new below 40: sold
+  ], [[9, 700, 25, 45, 'VERY_LONG', true], [10, 700, 6, 70, 'VERY_LONG', true]]);
+  assert.deepEqual(entry(estimate, 700), [700, 1, 9, 0, [[40, 4, 0, 0], [50, 0, 0, 20], [60, 5, 0, 5]], 25]);
+});
+
+test('equipment relists need the same variant, and expiries are never relisted', () => {
+  const estimate = classify([
+    [1, 800, 1, 900, 'LONG', false, 11], [2, 800, 1, 900, 'LONG', false, 12], [3, 800, 1, 900, 'SHORT', false, 11]
+  ], [[4, 800, 1, 850, 'VERY_LONG', false, 11], [5, 800, 1, 850, 'VERY_LONG', false, 11]]);
+  // Variant 11 relists one of its LONG listings; variant 12 has no new listing and sells.
+  assert.deepEqual(entry(estimate, 800), [800, 0, 1, 1, [[900, 1, 1, 1]], 1]);
 });
