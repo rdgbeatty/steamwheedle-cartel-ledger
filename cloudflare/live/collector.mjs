@@ -13,6 +13,7 @@ import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix
 import { ARCHIVE_METHOD, backfillArchiveSales } from '../../shared/archive-sales.mjs';
 import { selectCommodities } from './commodity-books.mjs';
 import { ALLIANCE_BREAK_EVEN, compactSoldLevels, SALES_HOUSE, SALES_LOOKBACK_HOURS, unitPercentile, USUAL_PRICE_DAYS } from '../../shared/trade-score.mjs';
+import { missingBatch, trackReturns } from './returns.mjs';
 import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs';
 import { classifyListings, decodeListingState, encodeEstimate, encodeListingState, feedTimes, intervalProblem,
   LISTING_STATE_PREFIX, listingStateExpiry } from './sales-classifier.mjs';
@@ -69,6 +70,7 @@ export class MarketCollector extends DurableObject {
 
     const houses = {};
     const sales = {};
+    const returns = {};
     const failures = [];
     let phase = 'markets';
     try {
@@ -95,7 +97,7 @@ export class MarketCollector extends DurableObject {
               expiration: Math.floor((source + RETENTION) / 1000)
             });
           }
-          if (result.book && changed) sales[house] = await this.estimateSales(house, result).catch(() => 'failed');
+          if (result.book && changed) sales[house] = await this.estimateSales(house, result, returns).catch(() => 'failed');
           await control.check(house, checked, source, result.cached ? 'cached' : changed ? 'changed' : 'unchanged');
           houses[faction] = { id: house, status: 'ok', observedAt: new Date(source).toISOString(), version };
         } catch (error) {
@@ -105,7 +107,7 @@ export class MarketCollector extends DurableObject {
           await control.check(house, checked, null, 'failed').catch(() => {});
         }
       }
-      if (failures.length) return { status: 'incomplete', failures, sales };
+      if (failures.length) return { status: 'incomplete', failures, sales, returns };
       phase = 'catalog';
       let catalog = await this.env.EXPIRY.get(CATALOG_KEY, 'json');
       if (!catalog || Date.parse(catalog.generatedAt) <= startedAt - DAY ||
@@ -122,7 +124,7 @@ export class MarketCollector extends DurableObject {
       const versions = FACTIONS.map((name) => houses[name].version);
       if (!force && previous?.catalog === catalogVersion &&
           versions.every((version, index) => version === previous.versions[index]))
-        return { status: 'unchanged', requests: client.requests, ...(Object.keys(sales).length ? { sales } : {}) };
+        return { status: 'unchanged', requests: client.requests, ...(Object.keys(sales).length ? { sales, returns } : {}) };
       phase = 'read-history';
       const frames = {};
       for (const faction of FACTIONS) {
@@ -148,7 +150,7 @@ export class MarketCollector extends DurableObject {
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
       await this.ctx.storage.put('published', { catalog: catalogVersion, versions });
-      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, salesRead, usualRead };
+      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, returns, salesRead, usualRead };
     } catch (error) {
       if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
       return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
@@ -159,7 +161,7 @@ export class MarketCollector extends DurableObject {
 
   // Compares the committed feed with the previous one. The new listing state replaces
   // the old before the estimate is written, so a failure leaves a gap, never a double count.
-  async estimateSales(house, { book, version, documents }) {
+  async estimateSales(house, { book, version, documents }, returns) {
     const key = LISTING_STATE_PREFIX + house;
     const current = { house, version, times: feedTimes(documents) };
     const stored = await this.env.EXPIRY.get(key, 'arrayBuffer');
@@ -172,6 +174,14 @@ export class MarketCollector extends DurableObject {
     const problem = intervalProblem(previous, current);
     if (problem === 'regressed' || problem === 'unchanged') return problem;
     const estimate = problem ? null : classifyListings(previous, book, current);
+    let batch;
+    if (estimate && estimate.end > estimate.start) {
+      try {
+        batch = missingBatch(previous, book, estimate);
+      } catch {
+        returns[house] = { status: 'failed' };
+      }
+    }
     previous = null; // Release the old IDs before encoding the new state.
     const expiration = listingStateExpiry(current.times);
     if (expiration) await this.env.EXPIRY.put(key, encodeListingState(book, current), { expiration });
@@ -179,6 +189,10 @@ export class MarketCollector extends DurableObject {
     if (!estimate) return !expiration ? 'expired' : problem === 'missing' ? 'started' : 'restarted';
     const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(estimate.end / DAY));
     await day.writeSales({ house, method: 'id', start: estimate.start, end: estimate.end, version: estimate.v }, encodeEstimate(estimate));
+    // Diagnostics are best effort and never revise sales or the live book.
+    if (batch) {
+      returns[house] = await trackReturns(this.env.EXPIRY, house, book, batch).catch(() => ({ status: 'failed' }));
+    }
     return 'estimated';
   }
 

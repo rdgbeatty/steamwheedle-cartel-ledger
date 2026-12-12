@@ -286,6 +286,11 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.deepEqual(rowFor(spreadKey).hordeSales, { perHour: 0, hours: 1, method: 'id', soldLevels: [] });
   assert.deepEqual(retried.snapshot.hordeSales.coveredHours, { id: [1, 1], archive: [0, 0] });
   const salesHour = Math.floor(source / HOUR);
+  const batches = (await expiry.list({ prefix: 'missing-v1-113-' })).keys;
+  const latest = batches.find(({ name }) => name === 'missing-v1-113-' + (salesHour - 1));
+  assert.equal(latest.expiration, (source + 23 * HOUR) / 1000);
+  assert.equal(latest.metadata.missing, 1);
+  assert.equal(latest.metadata.returned, 0);
   const sales = await fetch(`/api/sales?item=${commodity}&house=113&from=${salesHour}&to=${salesHour}`);
   assert.equal(sales.headers.get('access-control-allow-origin'), 'https://rdgbeatty.github.io');
   // A partial fill sells 5. The dearer SHORT listing could have expired, but no cheaper

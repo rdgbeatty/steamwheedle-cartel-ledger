@@ -35,4 +35,4 @@ Since Dec. 11, 2026, each ID interval also records units that passed through a b
 
 - **Estimate versions.** Version 1 ID intervals, from Dec. 10–11, 2026, predate the relist rule and overcount sales. Readers must treat them as superseded. The archive backfill may cover their hours.
 - **Gaps.** A gap remains a gap. The sale rate is units sold divided by covered hours. The classifier never falls back to the archive, and the archive never writes hours from the classifier's start onward.
-- **Retention.** Estimates are anonymous and kept for 90 days. Auction IDs and time-left values exist only in the previous-feed state, for at most 24 hours. [Retention decision](05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
+- **Retention.** Estimates are anonymous and kept for 90 days. Previous-feed state expires within 24 hours. The [return diagnostic](20-auction-returns.md) also keeps missing IDs and quantities in private KV for up to 24 hours from last observation. [Retention decision](05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)

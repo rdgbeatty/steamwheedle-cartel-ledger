@@ -173,3 +173,34 @@ test('sales at the floor are tagged apart from sales below it, and same-price re
   const encoded = decodeEstimate(encodeEstimate(gourd));
   assert.equal(encoded.ambiguity, 1);
 });
+
+test('missing IDs expire from last observation and count only on their first return', async () => {
+  const { missingBatch, trackReturns } = await import('../live/returns.mjs');
+  const saved = new Map();
+  const kv = {
+    async get(key) { return saved.get(key)?.value; },
+    async put(key, value, options) { saved.set(key, { value, ...options }); }
+  };
+  const origin = Math.floor(Date.now() / HOUR) * HOUR - 6 * HOUR;
+  const stew = (quantity) => [[1, 274971, quantity, 1169, 'LONG', true]];
+  const step = async (hour, before, after) => {
+    const start = origin + hour * HOUR;
+    const previous = state(before, [start, start]);
+    const current = book(after);
+    const estimate = classifyListings(previous, current, { house: 113, times: [start + HOUR, start + HOUR] });
+    return trackReturns(kv, 113, current, missingBatch(previous, current, estimate));
+  };
+  assert.equal((await step(0, stew(460), [])).missing, 1);
+  const first = [...saved.values()][0];
+  assert.equal(first.expiration, (origin + 24 * HOUR) / 1000);
+  await step(1, [], []);
+  assert.deepEqual(await step(2, [], stew(294)), {
+    missing: 0, checked: 2, returned: 1, units: 294, byDelay: { 2: 1 }
+  });
+  assert.equal((await step(3, stew(294), stew(252))).returned, 0);
+  await step(4, stew(252), []);
+  assert.equal((await step(5, [], stew(200))).returned, 1);
+  assert.equal(first.expiration, (origin + 24 * HOUR) / 1000);
+  assert.deepEqual(await step(-18, stew(460), []), { status: 'expired' });
+  assert.equal(saved.size, 6);
+});
