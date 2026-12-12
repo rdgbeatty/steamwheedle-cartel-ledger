@@ -1,4 +1,4 @@
-import { ALLIANCE_SALE_FEE } from './resale.mjs';
+import { allianceResaleTerms, resaleLevelMath } from './resale.mjs';
 import { BATCH_HOURS, tradeScore } from './trade-score.mjs';
 
 export function covered(window) {
@@ -12,18 +12,23 @@ function condition(level, usual) {
   return repeated ? 'Established' : 'Weak demand';
 }
 
-// Only the divisible commodity ladder is eligible. The caller has already checked
-// whole-book coverage and costs with neutralResale at the original ask.
-function directPlan(row, price, cap) {
-  const proceeds = price * (1 - ALLIANCE_SALE_FEE);
-  let units = 0, cost = 0;
+// Only the divisible commodity ladder is eligible. The caller checked whole-book
+// coverage with neutralResale. Candidate exits are at or below the current ask.
+function directPlan(row, price, cap, settings) {
+  const { target, lostPerUnit } = allianceResaleTerms(price, row.sellPrice, settings);
+  if (lostPerUnit === null) return { status: 'deposit-unknown', score: null };
+  let units = 0, cost = 0, score = 0;
   for (const level of row.resale.levels) {
-    if (proceeds - level.unitPrice <= Number.EPSILON * price * 8 || units >= cap) break;
+    if (units >= cap) break;
     const take = Math.min(level.quantity, cap - units);
-    cost += take * level.unitPrice;
+    const purchaseCost = take === level.quantity ? level.totalBuyout : take * level.unitPrice;
+    const { expectedProfit, tolerance } = resaleLevelMath(target, lostPerUnit, take, purchaseCost);
+    if (expectedProfit <= tolerance) break;
+    cost += purchaseCost;
+    score += expectedProfit;
     units += take;
   }
-  return { units, cost, score: units * proceeds - cost, listAt: price };
+  return { units, cost, score, listAt: target };
 }
 
 function transferPlan(row, price, cap, settings) {
@@ -50,7 +55,7 @@ export function compareSupport(row, view, header, settings) {
   for (const level of evidence.levels) {
     const cap = Math.floor(BATCH_HOURS * level.units / window.hours);
     if (level.active < 4 || !cap) continue;
-    const plan = direct ? directPlan(row, level.price, cap) : transferPlan(row, level.price, cap, settings);
+    const plan = direct ? directPlan(row, level.price, cap, settings) : transferPlan(row, level.price, cap, settings);
     if (plan.status === 'deposit-unknown') result.reason = 'Deposit unknown';
     result.trials.push({ level, cap, score: plan.score });
     if (!(plan.score > (result.plan?.score ?? 0))) continue;

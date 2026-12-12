@@ -47,12 +47,16 @@ class Element {
 }
 
 let uiRun = 0;
-async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture } = {}, run) {
-  const original = Object.fromEntries(['document', 'fetch', 'setInterval'].map((key) => [key, globalThis[key]]));
+async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, session = new Map() } = {}, run) {
+  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage'].map((key) => [key, globalThis[key]]));
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
   Date.now = () => clock;
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((match) => [match[1], new Element()]));
+  for (const [, id, max, value] of html.matchAll(/id="(resale-(?:misses|drop))" type="range" min="0" max="(\d+)" step="1" value="(\d+)"/g)) {
+    Object.assign(elements[id], { max, value });
+  }
+  globalThis.sessionStorage = { getItem: (id) => session.get(id) ?? null, setItem: (id, value) => session.set(id, value) };
   elements['resale-min-volume'].value = '1000';
   elements['browser-basis'].value = 'minBuyout'; elements['browser-listed'].checked = true;
   elements['min-unit-profit'].value = '0'; elements['min-score'].value = '0'; elements['alliance-cheaper'].checked = true;
@@ -243,6 +247,10 @@ test('Pages opens the resale table; collection details stay open after four hour
 
 test('neutral resale shows profitable opportunities, sorts by profit or margin and opens the price-level math', async () => {
   await withUI({ initialSnapshot: marketSnapshotFixture() }, async ({ elements, resaleButtons, chooseCategories, refreshSnapshot }) => {
+    for (const id of ['resale-misses', 'resale-drop']) {
+      elements[id].value = '0';
+      await elements[id].trigger('input');
+    }
     assert.equal(elements['resale-view'].hidden, false);
     assert.equal(elements['collection-toolbar'].hidden, false);
     assert.equal(elements['resale-rows'].children.length, 3);
@@ -578,7 +586,7 @@ test('unnamed item explanation preserves prices, IDs and equipment variant detai
     assert.match(item.children[0].textContent, /Item #2772.*Name unavailable in Forever API/);
     assert.match(item.children[0].title, /Auction prices are available/);
     assert.match(item.children[0].title, /Variant: \[0,\[12727\],\[\]\]/);
-    assert.match(item.children[6].textContent, /2\.78 g/);
+    assert.match(item.children[6].textContent, /1\.07 g/);
   });
 });
 
@@ -802,6 +810,83 @@ test('Cycle Finder folds progressively loaded days, opens the exact ladder, and 
   });
 });
 
+test('resale sliders reprice locally, reconcile the dialog and survive refreshes independently', async () => {
+  const initialSnapshot = marketSnapshotFixture(), copper = initialSnapshot.rows[0];
+  copper.sellPrice = 100;
+  copper.quotes.alliance.minBuyout = 1000;
+  Object.assign(copper.quotes.neutral, {
+    minBuyout: 500, buyoutUnits: 5, buyoutAuctions: 3, priceLevels: [
+      { unitPrice: 500, quantity: 2, listingCount: 1, totalBuyout: 1000 },
+      { unitPrice: 900, quantity: 3, listingCount: 2, totalBuyout: 2700 },
+    ],
+  });
+  const session = new Map();
+  await withUI({ initialSnapshot, session }, async ({ elements, calls, refreshSnapshot }) => {
+    const set = async (id, value) => { elements[id].value = value; await elements[id].trigger('input'); };
+    const row = () => elements['resale-rows'].children[0];
+    const profit = () => row().children[6].textContent;
+    await set('resale-search', '2770');
+    assert.match(profit(), /0\.067 g/);
+    assert.equal(row().children[2].textContent, '10s');
+    assert.match(row().children[5].textContent, /53 offers/);
+    assert.match(elements['resale-heading'].textContent, /1 lost deposit · 10% drop/);
+    assert.equal(elements['resale-drop'].attributes['aria-valuetext'], '10% drop');
+
+    await row().children[6].children[1].trigger();
+    assert.match(elements['profit-assumption'].textContent, /ask 10s.*target after 10% drop is 9s.*2 units.*vendor value/i);
+    assert.match(elements['profit-assumption'].textContent, /Vendor value is 1s.*8-hour.*20%/);
+    const amounts = ['10s', '18s', '−90c', '−40c', '+6s70c'];
+    for (const id of ['profit-levels', 'profit-totals']) {
+      assert.deepEqual(elements[id].children[0].children.slice(2).map(cell => cell.textContent), amounts);
+    }
+    await elements['profit-close'].trigger();
+
+    await set('resale-misses', '0');
+    assert.match(profit(), /0\.071 g/);
+    await set('resale-drop', '0');
+    assert.match(profit(), /0\.105 g/);
+    assert.equal(elements['resale-heading'].textContent, 'Expected profit');
+    await set('resale-misses', '1');
+    assert.match(profit(), /0\.095 g/);
+    await set('resale-drop', '10');
+    assert.equal(calls.length, 1);
+
+    await elements['market-tab'].trigger();
+    assert.equal(elements['score-misses'].value, '1');
+    await set('score-drop', '20');
+    await elements['resale-tab'].trigger();
+    assert.match(profit(), /0\.067 g/);
+    const missingVendor = structuredClone(initialSnapshot);
+    delete missingVendor.rows[0].sellPrice;
+    await refreshSnapshot(missingVendor);
+    assert.match(elements['resale-count'].textContent, /Deposit unknown for 1/);
+    assert.equal(elements['resale-rows'].children.length, 0);
+    await set('resale-misses', '0');
+    assert.match(profit(), /0\.071 g/);
+    assert.equal(elements['resale-drop-value'].textContent, '10%');
+  });
+  await withUI({ initialSnapshot, session }, async ({ elements }) => {
+    assert.equal(elements['resale-misses'].value, '0');
+    assert.equal(elements['resale-drop'].value, '10');
+    assert.equal(elements['score-misses'].value, '1');
+    assert.equal(elements['score-drop'].value, '10');
+  });
+});
+
+test('resale slider input resets pagination', async () => {
+  const initialSnapshot = marketSnapshotFixture(), template = initialSnapshot.rows[0];
+  initialSnapshot.rows = Array.from({ length: 101 }, (_, i) => ({
+    ...template, id: 1000 + i, key: `${1000 + i}:`, name: `Item ${i}`,
+  }));
+  await withUI({ initialSnapshot }, async ({ elements }) => {
+    await elements['resale-next'].trigger();
+    assert.match(elements['resale-page'].textContent, /Page 2 \/ 2/);
+    elements['resale-drop'].value = '0';
+    await elements['resale-drop'].trigger('input');
+    assert.match(elements['resale-page'].textContent, /Page 1 \/ 2/);
+  });
+});
+
 test('both comparison panels work offline, filter independently and leave original rankings intact', async () => {
   const initialSnapshot = marketSnapshotFixture();
   const coverage = { fresh: true, hours: 16, observations: 16 };
@@ -820,7 +905,13 @@ test('both comparison panels work offline, filter independently and leave origin
       assert.match(body.textContent, /Copper Ore/);
       assert.match(body.textContent, /Supported increase/);
       assert.match(body.textContent, /2,400 → 2,100/);
-      if (view === 'resale') assert.equal(elements['resale-rows'].textContent, before);
+      if (view === 'resale') {
+        assert.equal(elements['resale-rows'].textContent, before);
+        assert.match(body.textContent, /After drop 1s 12.5c/);
+        elements['resale-drop'].value = '0';
+        await elements['resale-drop'].trigger('input');
+        assert.doesNotMatch(body.textContent, /After drop/);
+      }
       const mode = elements[view + '-support-mode'];
       mode.value = 'weak';
       await mode.trigger('input');

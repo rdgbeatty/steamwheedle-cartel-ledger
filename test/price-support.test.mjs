@@ -94,3 +94,21 @@ test('a rare high-price sale cannot hide the fourth hourly peak in a large low-p
   assert.equal(result.plan.cost, 180);
   assert.ok(result.evidence.levels.length <= 11);
 });
+
+test('direct support qualifies demand at the original price and applies resale stress once', () => {
+  const row = fixture(sales(120, 10));
+  const settings = { misses: 1, drop: 0.1 };
+  row.sellPrice = 10;
+  row.resale = neutralResale(row, settings);
+  const result = compareSupport(row, 'resale', header, settings);
+  assert.equal(result.exit.price, 120);
+  assert.equal(result.volume, 20);
+  assert.equal(result.plan.units, 20);
+  assert.equal(result.plan.listAt, 108);
+  assert.equal(result.plan.cost, 1800);
+  assert.equal(result.plan.score, 212);
+  assert.equal(result.baseline, row.resale.expectedProfit);
+  delete row.sellPrice;
+  row.resale = neutralResale(row, settings);
+  assert.equal(compareSupport(row, 'resale', header, settings), null);
+});

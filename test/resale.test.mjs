@@ -11,7 +11,7 @@ function example() {
     { unitPrice: 950, quantity: 100, listingCount: 1, totalBuyout: 95000 },
     { unitPrice: 1000, quantity: 500, listingCount: 1, totalBuyout: 500000 },
   ];
-  return { key: '2770:', id: 2770, name: 'Copper Ore', category: 'Ores', quotes: {
+  return { key: '2770:', id: 2770, name: 'Copper Ore', category: 'Ores', sellPrice: 100, quotes: {
     alliance: { minBuyout: 1000, medianBuyout: 2000, buyoutUnits: 10 },
     neutral: { minBuyout: 500, buyoutUnits: 605, buyoutAuctions: 5, priceLevels: levels },
   } };
@@ -104,4 +104,44 @@ test('profit sorting uses full precision and both stock columns remain independe
   assert.deepEqual(sortResaleRows([a, b]).map((row) => row.name), ['B', 'A']);
   assert.deepEqual(sortResaleRows([a, b], { key: 'allianceUnits', direction: -1 }).map((row) => row.name), ['B', 'A']);
   assert.deepEqual(sortResaleRows([a, b], { key: 'neutralUnits', direction: -1 }).map((row) => row.name), ['A', 'B']);
+});
+
+test('deposit and drop settings independently change depth, and combine at full precision', () => {
+  const row = example();
+  assert.equal(neutralResale(row, { misses: 0, drop: 0 }).expectedProfit, 1050);
+  assert.equal(neutralResale(row, { misses: 1 }).expectedProfit, 950);
+  assert.equal(neutralResale(row, { drop: 0.1 }).expectedProfit, 710);
+  const plan = neutralResale(row, { misses: 1, drop: 0.1 });
+  assert.deepEqual(
+    [plan.allianceAsk, plan.target, plan.profitableUnits, plan.profitableListings, plan.purchaseCost,
+      plan.grossRevenue, plan.saleFee, plan.lostDeposits, plan.expectedProfit, plan.expectedMargin],
+    [1000, 900, 2, 1, 1000, 1800, 90, 40, 670, 670 / 1800],
+  );
+  assert.equal(plan.levels[0].lostDeposits, 40);
+  const level = row.quotes.neutral.priceLevels[0];
+  Object.assign(level, { unitPrice: 835, totalBuyout: 1670 });
+  assert.equal(neutralResale(row, { misses: 1, drop: 0.1 }).status, 'unprofitable');
+  row.quotes.neutral.priceLevels.at(-1).totalBuyout--;
+  assert.equal(neutralResale(row, { misses: 1, drop: 0.1 }).status, 'unavailable');
+});
+
+test('vendor value is required only for nonzero misses and zero is known', () => {
+  const row = example();
+  for (const sellPrice of [undefined, null, -1, '100', NaN, Infinity, 0.5]) {
+    row.sellPrice = sellPrice;
+    assert.equal(neutralResale(row, { drop: 0.1 }).expectedProfit, 710);
+    assert.equal(neutralResale(row, { misses: 1 }).status, 'deposit-unknown');
+  }
+  row.sellPrice = 0;
+  assert.equal(neutralResale(row, { misses: 1, drop: 0.1 }).expectedProfit, 710);
+});
+
+test('stress can reverse total profit rankings', () => {
+  const a = { ...example(), name: 'A' }, b = { ...example(), name: 'B', sellPrice: 0 };
+  Object.assign(b.quotes.neutral, { buyoutUnits: 2, buyoutAuctions: 1,
+    priceLevels: b.quotes.neutral.priceLevels.slice(0, 1) });
+  for (const [settings, order] of [[{}, ['A', 'B']], [{ misses: 1, drop: 0.1 }, ['B', 'A']]]) {
+    const ranked = sortResaleRows([a, b].map(row => ({ ...row, resale: neutralResale(row, settings) })));
+    assert.deepEqual(ranked.map(row => row.name), order);
+  }
 });

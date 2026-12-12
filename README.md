@@ -22,29 +22,31 @@ Expand **Compare prices with Alliance sales** or **Compare prices with Horde sal
 
 - **Ask assessment.** Compare the Alliance minimum or Horde 5th-percentile ask with the median of daily median minimums over 14 completed UTC days. A rise of at least 20% with support is a **Supported increase**. Without support it is an **Unsupported increase**. Other asks show **Established** or **Weak demand**. Fewer than three listed days give a short-history label. An unsupported ask can still have a profitable lower exit.
 - **Evidence.** Over the last 16 source hours, require at least 12 distinct covered hours, 12 hours of elapsed coverage and the latest interval. Only tagged auction-ID estimates for commodities count. Require remaining units at or above the proposed exit in at least four distinct hours. Removing possible expirations is a sensitivity check. Cancellations can still appear as sales, relists can conceal purchases and activity between observations is invisible. [Sales rules](docs/sales-estimation-rules.md)
-- **Profit.** Test the current ask, the usual price when lower, the fourth-highest hourly peak and up to eight volume quantiles below the ask. At each supported exit, cap purchases at eight hours of estimated demand (eligible units × 8 / covered hours, rounded down). Take only profitable units from the cheapest levels. Show the highest positive profit among tested exits. Direct resale uses the 5% Alliance fee. The other direction uses the supported Horde exit before the split, misses and drop. The neutral column shows competing units at or below the proposed list price and estimated eight-hour activity at any price. Quiet neutral markets remain eligible.
+- **Profit.** Test the current ask, the usual price when lower, the fourth-highest hourly peak and up to eight volume quantiles below the ask. At each supported exit, cap purchases at eight hours of estimated demand (eligible units × 8 / covered hours, rounded down). Take only profitable units from the cheapest levels. Show the highest positive profit among tested exits. Direct resale applies the price drop to each candidate exit and deducts the 5% Alliance fee and lost deposits. The demand test uses the candidate price before the drop. The other direction uses the supported Horde exit before the split, misses and drop. The neutral column shows competing units at or below the proposed list price and estimated eight-hour activity at any price. Quiet neutral markets remain eligible.
 - **Discovery.** Nearby stock counts destination units through 105% of its minimum. High demand / low competition selects at least 1,000 estimated units per eight hours at the chosen exit and nearby stock below one quarter of that volume. Competition has no effect on profit. These estimates describe the market. They cannot guarantee that your batch will sell.
 
 [Decision and research](docs/21-supported-trade-comparison.md)
 
 ## Neutral → Alliance
 
-This page lists only neutral buyout opportunities with positive expected profit when every purchased unit sells at the **current Alliance minimum unit ask**, less a **5% Alliance sale fee**. Its target always uses the minimum, independently of the comparison page's minimum/median setting.
+This page ranks neutral buyout opportunities by the profit left after a lower Alliance sale price, the **5% Alliance sale fee** and failed Alliance posts. **Lost deposits** selects 0–5 failed 8-hour posts and starts at 1. **Price drop** reduces the current Alliance minimum ask by 0–50% and starts at 10%. Set both to zero for the original minimum-ask calculation. The settings are independent of Alliance → Neutral and retained across tab switches and refreshes in the same browser tab.
 
-Columns show item/category, Alliance and neutral minimum unit asks, both houses' buyout stock/offer counts, **Expected profit**, and **Expected margin**. The default sort ranks total profit highest first. Expected margin divides expected profit after fees by gross Alliance revenue for the profitable listings. Stock includes all buyout listings and measures available supply. Profit displays in gold with three significant figures and k/M/B/T suffixes. Sorting uses the full value.
+The table shows raw minimum asks and buyout stock for both houses. Profit sums the qualifying levels, and **Adjusted margin** divides that profit by gross Alliance proceeds for those levels at the adjusted target. Profit displays in gold with three significant figures. Sorting uses full values. Items with unknown vendor value are counted separately as **Deposit unknown** while lost deposits are above zero. A vendor value of zero is valid.
 
 **Filter low volume** is an optional checkbox above the table, initially off. When enabled it requires at least **1,000 Alliance buyout units**, with an editable minimum. It checks the destination market's stock as a supply proxy, not actual units sold/day. It does not require a minimum neutral stock: one cheap neutral listing can still be a valid purchase. The filter hides opportunities without changing their expected-profit math, and does not issue API requests. Unknown Alliance stock is excluded while the filter is on.
 
 For each neutral price level, the calculation is:
 
 ```text
-gross revenue = Alliance minimum unit ask × level quantity
+target = Alliance minimum unit ask × (1 − price drop)
+gross revenue = target × level quantity
 sale fee = gross revenue × 5%
-level profit = gross revenue − sale fee − neutral purchase cost
+lost deposits = failed posts × 20% × vendor sell value × level quantity
+level profit = gross revenue − sale fee − lost deposits − neutral purchase cost
 expected profit = sum of strictly positive level profits
 ```
 
-The click-open **ⓘ** beside each profit shows a table of profitable price levels, unit/offer counts, exact purchase costs, Alliance gross proceeds, the negative 5% deduction and profit, plus totals. Equal-price offers are grouped; whole-stack buyouts retain their original total purchase costs. Duplicate auction IDs across item/commodity books are counted once, bid-only listings are excluded, and item variants remain separate. Break-even and loss-making levels do not contribute. The model applies exactly 5% proportionally; individual fee rounding, deposits, relisting costs and future price changes are excluded.
+Click **ⓘ** to see the raw ask, adjusted target, vendor value, costs and proceeds for each profitable level and in total. All retained units must sell at the adjusted target, and the successful deposit returns. The 20% 8-hour deposit rate is inferred from [community measurements](https://wowfah.com/guides/wow-forever-auction-house-cut-and-deposit). Fees and deposits are proportional and ignore per-post minimums and rounding. Equal-price offers are grouped using exact whole-listing costs. Bid-only offers and break-even or loss-making levels are excluded from profit. [Slider decision](docs/22-neutral-resale-sliders.md)
 
 ## Alliance → Neutral opportunities
 

@@ -1,12 +1,12 @@
 import { compareSupport, covered } from '../shared/price-support.mjs';
-import { splitCopper, compactNumber } from './format.mjs';
+import { splitCopper, compactNumber, unitPriceLabel } from './format.mjs';
 import { MARKET_ORIGIN, listingCount, sortRows } from '../shared/market.mjs';
 import { ALL_ITEMS_SCOPE, matchesItemQuery, pageRows } from '../shared/items.mjs';
 import { CategoryFilter } from './category-filter.mjs';
 import { collectionFreshness } from './collection.mjs';
 import { closeOnBackdropClick } from './dialog.mjs';
 import { historyDialog } from './market-history.mjs';
-import { neutralResale, sortResaleRows } from '../shared/resale.mjs';
+import { ALLIANCE_DEPOSIT_RATE, neutralResale, sortResaleRows } from '../shared/resale.mjs';
 import { BATCH_HOURS, DEPOSIT_RATE, DEPOSIT_SOURCE, MAX_CUSHION_PIPS, MAX_MISSES, SCORE_DEFAULTS, SPIKE_RATIO, SPIKE_RULES, cushionLabel, scoreMatches,
   sortScoreRows, tradeScore, unitGain, unsizedCandidate, USUAL_PRICE_DAYS } from '../shared/trade-score.mjs';
 import { ARCHIVE_BADGE } from '../shared/archive-sales.mjs';
@@ -340,6 +340,7 @@ function supportRow(row, result, direct) {
   if (plan && !direct) line(buy, 'Trader profit ' + plainMoney(plan.traderProfit) + ' / unit');
   const target = node('td', exit ? plainMoney(exit.price) : '—');
   if (exit) line(target, `${exit.active} active hours`);
+  if (direct && plan && plan.listAt !== exit.price) line(target, `After drop ${unitPriceLabel(plan.listAt)}`);
   const volume = node('td', plan ? quantity(result.volume) : '—');
   const nearby = node('td', quantity(evidence.nearby));
   if (result.light) line(nearby, 'High demand · light supply');
@@ -503,6 +504,15 @@ function stockCell(quote) {
 }
 
 function renderResale() {
+  const misses = Number($('resale-misses').value), drop = Number($('resale-drop').value) / 100;
+  const settings = { misses, drop };
+  const deposits = `${misses} lost deposit${misses === 1 ? '' : 's'}`;
+  const dropText = `${percent.format(drop)} drop`;
+  $('resale-misses-value').textContent = String(misses);
+  $('resale-misses').setAttribute('aria-valuetext', deposits);
+  $('resale-drop-value').textContent = percent.format(drop);
+  $('resale-drop').setAttribute('aria-valuetext', dropText);
+  $('resale-heading').textContent = misses || drop ? `Profit after ${deposits} · ${dropText}` : 'Expected profit';
   const query = $('resale-search').value;
   const spread = spreadFilter('resale', 'minBuyout');
   const filterVolume = $('resale-filter-low-volume').checked;
@@ -514,17 +524,18 @@ function renderResale() {
   $('resale-filter-error').textContent = validVolume ? '' : 'Minimum Alliance stock must be a nonnegative whole number.';
   const candidates = (snapshot?.rows ?? []).filter((row) =>
     categoryFilters.resale.matches(row) && matchesItemQuery(row, query))
-    .map((row) => ({ ...row, resale: neutralResale(row) }));
+    .map((row) => ({ ...row, resale: neutralResale(row, settings) }));
   const profitable = candidates.filter((row) => row.resale.status === 'profitable');
   const volumeMatches = !validVolume ? [] : !filterVolume ? profitable : profitable.filter((row) =>
     Number.isSafeInteger(row.quotes.alliance.buyoutUnits) && row.quotes.alliance.buyoutUnits >= minVolume);
   const eligible = spread.required ? volumeMatches.filter((row) =>
     spreadObservations(spread.state, 'resale', row) >= spread.required) : volumeMatches;
-  renderSupport('resale', eligible);
+  renderSupport('resale', eligible, settings);
   const rows = sortResaleRows(eligible, resaleSort);
   const lowVolume = validVolume && filterVolume ? profitable.length - volumeMatches.length : 0;
   const unavailable = candidates.filter((row) => row.resale.status === 'unavailable').length;
-  $('resale-count').textContent = snapshot ? `${count.format(rows.length)} opportunities${lowVolume ? ` · ${count.format(lowVolume)} below volume minimum or stock unknown` : ''}${unavailable ? ` · ${count.format(unavailable)} unpriced` : ''}` : '';
+  const unknownDeposits = candidates.filter((row) => row.resale.status === 'deposit-unknown').length;
+  $('resale-count').textContent = snapshot ? `${count.format(rows.length)} opportunities${lowVolume ? ` · ${count.format(lowVolume)} below volume minimum or stock unknown` : ''}${unavailable ? ` · ${count.format(unavailable)} unpriced` : ''}${unknownDeposits ? ` · Deposit unknown for ${count.format(unknownDeposits)}` : ''}` : '';
   const missingDepth = snapshot && snapshot.houses.neutral?.status === 'ok' && snapshot.neutralDepthVersion !== 1;
   const failedHouse = snapshot && ['alliance', 'neutral'].some((faction) => snapshot.houses[faction]?.status !== 'ok');
   $('resale-depth-notice').hidden = !missingDepth && !failedHouse;
@@ -541,7 +552,7 @@ function renderResale() {
     const details = node('button', 'ⓘ', 'profit-info');
     details.setAttribute('aria-label', `Show profit math for ${row.name}${row.variant ? ` (variant ${row.variant})` : ''}`);
     details.setAttribute('aria-haspopup', 'dialog');
-    details.title = `Show math: ${count.format(row.resale.profitableUnits)} profitable units across ${count.format(row.resale.profitableListings)} offers`;
+    details.title = `Alliance target ${unitPriceLabel(row.resale.target)} per unit · ${count.format(row.resale.profitableUnits)} profitable units across ${count.format(row.resale.profitableListings)} offers`;
     details.addEventListener('click', () => showProfit(row));
     profit.append(details);
     appendSpread(profit, spread.state, 'resale', row);
@@ -554,9 +565,12 @@ function renderResale() {
     : failedHouse ? 'Waiting for both auction houses.' : 'No profitable listings match these filters.';
   const detail = !snapshot ? 'Use Refresh to check for published data.'
     : missingDepth || failedHouse ? 'Use Refresh beside Last collection to check for a newer snapshot.'
-      : spread.required ? 'Change the profitable observations filter or the minimum Alliance stock.'
-        : filterVolume ? 'Adjust the minimum Alliance stock or uncheck Filter low volume. Listed stock is a supply proxy, not completed sales. Neutral stock is not a minimum.'
-        : 'Only neutral buyouts below the Alliance minimum after its 5% sale fee appear here. Items without an Alliance ask or complete neutral price depth are unpriced.';
+      : [
+        'Try lowering lost deposits or price drop.',
+        unknownDeposits ? 'Set lost deposits to zero to price items with unknown vendor values.' : '',
+        spread.required ? 'Try fewer profitable observations.' : '',
+        filterVolume ? 'Try a lower minimum Alliance stock.' : '',
+      ].filter(Boolean).join(' ');
   $('resale-empty').replaceChildren(node('h3', title), node('p', detail));
   for (const button of document.querySelectorAll('.resale-sort')) button.closest('th').setAttribute('aria-sort', button.dataset.resaleSort === resaleSort.key ? resaleSort.direction === 1 ? 'ascending' : 'descending' : 'none');
 }
@@ -594,7 +608,8 @@ function renderBrowser() {
 function showProfit(row) {
   const plan = row.resale;
   $('profit-title').textContent = `${row.name} · expected profit`;
-  $('profit-assumption').replaceChildren(document.createTextNode('Sale target: '), money(plan.allianceAsk), document.createTextNode(` per unit on Alliance. All ${count.format(plan.profitableUnits)} units must sell at that ask; a 5% fee is deducted from gross sales.`));
+  const vendorValue = plan.vendorValue === null ? 'unknown' : unitPriceLabel(plan.vendorValue);
+  $('profit-assumption').textContent = `Alliance minimum ask ${unitPriceLabel(plan.allianceAsk)} per unit. Target after ${percent.format(plan.drop)} drop is ${unitPriceLabel(plan.target)} per unit. All ${count.format(plan.profitableUnits)} units must sell at that target. Vendor value is ${vendorValue} per unit. Each of the ${plan.misses} failed 8-hour posts costs an assumed ${percent.format(ALLIANCE_DEPOSIT_RATE)} of vendor value.`;
   const mathRow = (level, total = false) => {
     const tr = node('tr');
     const price = node('td', undefined, 'numeric');
@@ -602,14 +617,14 @@ function showProfit(row) {
     const stock = node('td', undefined, 'numeric');
     stock.append(node('strong', count.format(total ? plan.profitableUnits : level.quantity)), node('span', `${count.format(total ? plan.profitableListings : level.listingCount)} offers`, 'stock'));
     tr.append(price, stock);
-    for (const [value, signed] of [[total ? plan.purchaseCost : level.totalBuyout, false], [level.grossRevenue, false], [-level.saleFee, true], [level.expectedProfit, true]]) {
+    for (const [value, signed] of [[total ? plan.purchaseCost : level.totalBuyout, false], [level.grossRevenue, false], [-level.saleFee, true], [-level.lostDeposits, true], [level.expectedProfit, true]]) {
       const cell = node('td', undefined, 'numeric'); cell.append(money(value, signed)); tr.append(cell);
     }
     return tr;
   };
   $('profit-levels').replaceChildren(...plan.levels.map((level) => mathRow(level)));
   $('profit-totals').replaceChildren(mathRow(plan, true));
-  $('profit-detail').textContent = `Only profitable buyout levels are included; break-even, loss-making and bid-only listings are excluded. Equal-price offers are grouped, using their exact whole-listing purchase costs. Stock columns include all buyout listings. Fees are modeled as exactly 5%; deposits, relisting and price changes are excluded. Snapshot collected ${new Date(snapshot.generatedAt).toLocaleString()}.`;
+  $('profit-detail').textContent = `Only profitable buyout levels are included; break-even, loss-making and bid-only listings are excluded. Equal-price offers are grouped, using their exact whole-listing purchase costs. Stock columns include all buyout listings. The successful deposit returns. Fees and deposits are proportional and ignore per-post minimums and rounding. Displayed amounts are rounded to hundredths of a copper. Snapshot collected ${new Date(snapshot.generatedAt).toLocaleString()}.`;
   if (!$('profit-dialog').open) $('profit-dialog').showModal();
 }
 
@@ -687,6 +702,19 @@ $('reset-trade-filters').addEventListener('click', () => {
   pages.market = 1; renderMarket();
 });
 $('trade-close').addEventListener('click', () => $('trade-dialog').close());
+for (const id of ['resale-misses', 'resale-drop']) {
+  const input = $(id);
+  try {
+    const saved = globalThis.sessionStorage?.getItem(id);
+    if (saved != null && /^\d+$/.test(saved) && Number(saved) <= Number(input.max)) input.value = saved;
+  } catch { /* The controls still work when browser storage is unavailable. */ }
+  input.addEventListener('input', () => {
+    try { globalThis.sessionStorage?.setItem(id, input.value); } catch { /* Keep the current input value. */ }
+    pages.resale = 1;
+    supportLimits.resale = 25;
+    renderResale();
+  });
+}
 for (const id of ['resale-search', 'resale-filter-low-volume', 'resale-min-volume']) $(id).addEventListener('input', () => { pages.resale = 1; renderResale(); });
 for (const view of ['market', 'resale']) $(`${view}-spread-hours`).addEventListener('input', () => {
   pages[view] = 1;

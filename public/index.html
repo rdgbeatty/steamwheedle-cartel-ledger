@@ -126,8 +126,11 @@
         <label class="checkbox volume-toggle"><input id="resale-filter-low-volume" type="checkbox" aria-describedby="resale-volume-hint"> Filter low volume</label>
         <label id="resale-volume-control" hidden>Minimum Alliance stock<input id="resale-min-volume" type="number" min="0" step="1" value="1000" aria-describedby="resale-volume-hint"></label>
         <label>Profitable observations<select id="resale-spread-hours" aria-describedby="resale-spread-status"><option value="0">Any</option><option value="2">2 or more</option><option value="3">3 or more</option><option value="6">6 or more</option><option value="12">12 or more</option><option value="24">24 or more</option><option value="48">48 or more</option></select></label>
-        <span class="fine resale-basis">Buy neutral · Sell at Alliance minimum · 5% sale fee</span>
         <span id="resale-count" class="fine"></span>
+      </div>
+      <div class="score-controls" id="resale-controls">
+        <label><span id="resale-misses-label">Lost deposits</span><span class="fine" id="resale-misses-hint">Failed 8-hour Alliance posts</span><span class="range-row"><input id="resale-misses" type="range" min="0" max="5" step="1" value="1" aria-labelledby="resale-misses-label" aria-describedby="resale-misses-hint"><output id="resale-misses-value" for="resale-misses">1</output></span></label>
+        <label><span id="resale-drop-label">Price drop</span><span class="fine" id="resale-drop-hint">From the Alliance sale price</span><span class="range-row"><input id="resale-drop" type="range" min="0" max="50" step="1" value="10" aria-labelledby="resale-drop-label" aria-describedby="resale-drop-hint"><output id="resale-drop-value" for="resale-drop">10%</output></span></label>
       </div>
       <details class="support" id="resale-support">
         <summary>Compare prices with Alliance sales <span class="fine">Experimental · commodities</span></summary>
@@ -149,7 +152,7 @@
         </div>
         <button id="resale-support-more" type="button" hidden>Show more</button>
         <p class="fine">Requires sales estimates at or above the exit in at least 4 distinct hours. Possible expirations are excluded. Nearby stock counts Alliance units within 5% of the minimum. High demand / low competition means at least 1,000 units per 8h and nearby stock below 25% of that volume. Supply never reduces profit.</p>
-        <p class="fine">Profit assumes an Alliance sale after the 5% fee. No deposit loss or extra price drop is assumed. Expand a price assessment to inspect the estimates. The original rankings follow below.</p>
+        <p class="fine">Lost deposits and price drop apply to each supported exit. Demand is measured at the original exit price. Profit includes the 5% Alliance fee. Expand a price assessment to inspect the estimates.</p>
       </details>
       <p id="resale-spread-status" class="fine" aria-live="polite" hidden></p>
       <p id="resale-volume-hint" class="fine" hidden>Uses Alliance buyout stock as a volume proxy, not completed sales. Neutral stock is not a minimum.</p>
@@ -160,12 +163,12 @@
           <thead><tr>
             <th><button class="resale-sort" data-resale-sort="name">Item <span>↕</span></button></th>
             <th><button class="resale-sort" data-resale-sort="category">Category <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="allianceAsk" title="Expected sale price per unit, before the 5% sale fee">Alliance min ask <span>↕</span></button></th>
+            <th class="numeric"><button class="resale-sort" data-resale-sort="allianceAsk" title="Current Alliance minimum ask per unit before the price drop">Alliance min ask <span>↕</span></button></th>
             <th class="numeric"><button class="resale-sort" data-resale-sort="allianceUnits" title="All buyout units and offers on Alliance; supply, not actual sales">Alliance stock / offers <span>↕</span></button></th>
             <th class="numeric"><button class="resale-sort" data-resale-sort="neutralAsk">Neutral min ask <span>↕</span></button></th>
             <th class="numeric"><button class="resale-sort" data-resale-sort="neutralUnits" title="All neutral buyout units and offers, including unprofitable listings">Neutral stock / offers <span>↕</span></button></th>
-            <th class="numeric" aria-sort="descending"><button class="resale-sort" data-resale-sort="expectedProfit" title="Sum of profit from every profitable neutral listing, after the 5% Alliance sale fee">Expected profit <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="expectedMargin" title="Expected profit after fees divided by gross Alliance sales for the profitable neutral listings">Expected margin <span>↕</span></button></th>
+            <th class="numeric" aria-sort="descending"><button class="resale-sort" data-resale-sort="expectedProfit" title="Total profit from qualifying neutral levels after the price drop, 5% Alliance sale fee and lost deposits"><span id="resale-heading">Profit after 1 lost deposit · 10% drop</span> <span>↕</span></button></th>
+            <th class="numeric"><button class="resale-sort" data-resale-sort="expectedMargin" title="Profit after fees and lost deposits divided by gross Alliance revenue at the adjusted target">Adjusted margin <span>↕</span></button></th>
           </tr></thead>
           <tbody id="resale-rows"></tbody>
         </table>
@@ -208,7 +211,7 @@
           <div id="market-metrics" class="table-note" hidden><p><strong>Profit × volume</strong> = (Horde ask × 0.95 × 0.85 − Alliance cost) × the smaller faction volume. This is a maximum opportunity score: the neutral price is set to the Horde buyer's break-even price, leaving them zero profit. Click ⓘ for both fees and both traders' profits at the actual neutral minimum. Your desired minimum profit is a filter on this net spread; it is never added to profit. Full Alliance stock is not all available at its minimum ask. Neutral liquidity, deposits, relisting and price changes are excluded; this score is not a buy quantity or expected realized profit.</p>
           <p><strong>Margin</strong> is the maximum profit per unit after both fees divided by the gross neutral sale price at the trade ceiling.</p>
           <p><strong>Filter low volume</strong> starts enabled, requiring 1,000 units on both faction markets. Change the threshold and both/either matching in Trade filters. Unchecking it removes the volume minimum while retaining the profit filters and score multiplier. The score uses the smaller faction volume. Listed stock measures supply. Each score shows its basis.</p></div>
-          <p id="resale-metrics" class="table-note"><strong>Expected profit</strong> = Σ (Alliance minimum ask × quantity × 0.95 − neutral purchase cost), for profitable neutral price levels only. Click ⓘ to inspect quantities, costs, the 5% deduction and totals. Profit is shown in gold with 3 significant figures (k = thousand, M = million, B = billion, T = trillion); sorting uses full values. The model assumes every purchased unit sells at the current Alliance minimum. It excludes deposits, relisting costs and price changes. The fee is modeled as exactly 5%, without rounding each sale's fee. Stock measures listed supply, not completed sales.</p>
+          <p id="resale-metrics" class="table-note">Profit sums the neutral price levels that stay profitable at the adjusted Alliance target after the 5% sale fee, lost deposits and exact buyout costs. The model assumes all purchased units sell and their successful deposit returns. Fees and deposits are proportional and ignore per-post minimums and rounding. Click ⓘ to inspect quantities and costs. Profit is shown in gold with 3 significant figures. Sorting uses full values.</p>
           <p id="browser-metrics" class="table-note" hidden>Prices are buyouts per item. Weighted medians use buyout quantities. Stock and offer counts describe listed supply; bid-only offers are counted separately and excluded from buyout prices and stock. Uncheck “Only listed items” to include catalog items with no current listings. Unavailable means a market could not be read; Not listed means it was read successfully with no buyout. Missing item metadata appears as Item #ID / Unknown.</p>
           <p id="catalog-coverage" class="fine"></p>
         </details>
@@ -218,7 +221,7 @@
       <p id="profit-assumption" class="fine"></p>
       <div class="table-scroll">
         <table class="profit-table">
-          <thead><tr><th class="numeric">Neutral unit ask</th><th class="numeric">Units / offers</th><th class="numeric">Buy cost</th><th class="numeric">Alliance gross</th><th class="numeric">−5% sale fee</th><th class="numeric">Profit</th></tr></thead>
+          <thead><tr><th class="numeric">Neutral unit ask</th><th class="numeric">Units / offers</th><th class="numeric">Buy cost</th><th class="numeric">Alliance gross</th><th class="numeric">−5% sale fee</th><th class="numeric">−Lost deposits</th><th class="numeric">Profit</th></tr></thead>
           <tbody id="profit-levels"></tbody>
           <tfoot id="profit-totals"></tfoot>
         </table>
