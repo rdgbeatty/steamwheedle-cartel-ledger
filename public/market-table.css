@@ -133,3 +133,14 @@ footer { margin-top: 18px; padding-top: 12px; }
 .dialog-subhead { font-size: 12px; font-weight: 600; color: #c2cec8; margin: 18px 0 8px; }
 .spike-badge { display: inline-block; margin-left: 8px; padding: 2px 6px; border: 1px solid #85544a; border-radius: 3px; color: var(--red); font-size: 9px; font-weight: 700; letter-spacing: 0.6px; vertical-align: middle; cursor: help; }
 .usual-price { color: #d3ca97; }
+
+.support { margin: 14px 0; border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; }
+.support summary { cursor: pointer; font-size: 13px; color: var(--gold); }
+.support summary .fine { margin-left: 10px; }
+.support-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0; }
+.support th { padding-block: 13px; }
+.support td { vertical-align: top; font-variant-numeric: tabular-nums; }
+.support td summary { font-size: 12px; white-space: nowrap; }
+.support td details[open] { min-width: 230px; }
+.support button { margin-top: 8px; }
+.support p { margin: 8px 0 0; }

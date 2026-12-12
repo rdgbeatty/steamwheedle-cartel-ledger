@@ -74,6 +74,8 @@ test('Workers replay streams books, commits history and preserves the last good 
   function* feed(house, commodities) {
     yield* listings(totals[house], house, commodities);
     if (commodities) {
+      yield { id: 2 ** 39 + 3, item: { id: 1_000_003 }, quantity: 20,
+        unit_price: house === 110 ? 100 : house === 113 ? 200 : 50, time_left: 'LONG' };
       yield { id: 2 ** 39 + 1, item: { id: commodity }, quantity: commodityUnits, unit_price: 90, time_left: 'LONG' };
       if (dearListing) yield { id: 2 ** 39 + 2, item: { id: commodity }, quantity: 10, unit_price: 120, time_left: 'SHORT' };
     }
@@ -281,6 +283,15 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(retried.snapshot.houses.alliance.observedAt, new Date(source).toISOString());
   // One covered Horde hour: the commodity sold 15 units, the item had no sale.
   const rowFor = (key) => retried.snapshot.rows.find((row) => row.key === key);
+  assert.equal(retried.snapshot.support.version, 1);
+  assert.equal(retried.snapshot.support.horde.hours, 1);
+  assert.equal(retried.snapshot.support.alliance.fresh, true);
+  assert.equal(rowFor(spreadKey).support, undefined);
+  const comparison = rowFor('1000003:').support;
+  assert.equal(comparison.alliance.nearby, 20);
+  assert.deepEqual(comparison.horde.levels[0], { price: 200, raw: 0, units: 0, active: 0 });
+  assert.equal(comparison.neutral, undefined);
+  assert.equal(comparison.horde.neutralUnits, 0);
   assert.deepEqual(rowFor(commodity + ':').hordeSales, { perHour: 15, hours: 1, method: 'id' });
   // The candidate row carries sold levels at or above 100 ÷ 0.8075; it sold none.
   assert.deepEqual(rowFor(spreadKey).hordeSales, { perHour: 0, hours: 1, method: 'id', soldLevels: [] });

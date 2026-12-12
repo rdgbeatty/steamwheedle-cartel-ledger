@@ -12,9 +12,20 @@ Use **Refresh** to check for the latest published snapshot. Expand **Last collec
 
 All three tables have independent **category checkboxes**, with **All** and **None** shortcuts, inside an expandable Categories area. Select any combination; matching categories are combined with OR. Categories come from the full snapshot, not just profitable or currently searched rows, so filtering does not hide filter choices. Trade-goods subcategories such as cloth, leather, herbs and ores remain selectable alongside weapons, armor, consumables and other classes. New categories join an All selection automatically; explicit selections are preserved across snapshot updates.
 
-Each table renders **100 rows per page**. Filters and sorting apply to the complete dataset before pagination, and changing them returns to page one. Browsing, searching, checking categories and changing pages use the loaded snapshot. [Hosted interface decision](docs/07-hosted-market-app.md)
+Each main table renders **100 rows per page**. Filters and sorting apply to the complete dataset before pagination, and changing them returns to page one. Browsing, searching, checking categories and changing pages use the loaded snapshot. [Hosted interface decision](docs/07-hosted-market-app.md)
 
 Click an item name in any market table to see its price history. Solid lines join adjacent observations, and dashed lines interpolate across missing prices. Scrub the timeline to inspect the recorded price, buyout stock and market coverage for an hour. [Price history decision](docs/09-price-history-modal.md)
+
+## Comparing prices with sales
+
+Expand **Compare prices with Alliance sales** or **Compare prices with Horde sales** to see the experimental commodity ranking beside original profits. The current tables keep their defaults. The comparison requires an updated snapshot. Search, categories and profitable observations apply. On Alliance → Neutral either score can satisfy the profit filters. Set both profit minimums to zero to inspect every candidate. Expand a price assessment for the tested prices and counts before and after excluding possible expirations.
+
+- **Ask assessment.** Compare the Alliance minimum or Horde 5th-percentile ask with the median of daily median minimums over 14 completed UTC days. A rise of at least 20% with support is a **Supported increase**. Without support it is an **Unsupported increase**. Other asks show **Established** or **Weak demand**. Fewer than three listed days give a short-history label. An unsupported ask can still have a profitable lower exit.
+- **Evidence.** Over the last 16 source hours, require at least 12 distinct covered hours, 12 hours of elapsed coverage and the latest interval. Only tagged auction-ID estimates for commodities count. Require remaining units at or above the proposed exit in at least four distinct hours. Removing possible expirations is a sensitivity check. Cancellations can still appear as sales, relists can conceal purchases and activity between observations is invisible. [Sales rules](docs/sales-estimation-rules.md)
+- **Profit.** Test the current ask, the usual price when lower, the fourth-highest hourly peak and up to eight volume quantiles below the ask. At each supported exit, cap purchases at eight hours of estimated demand (eligible units × 8 / covered hours, rounded down). Take only profitable units from the cheapest levels. Show the highest positive profit among tested exits. Direct resale uses the 5% Alliance fee. The other direction uses the supported Horde exit before the split, misses and drop. The neutral column shows competing units at or below the proposed list price and estimated eight-hour activity at any price. Quiet neutral markets remain eligible.
+- **Discovery.** Nearby stock counts destination units through 105% of its minimum. High demand / low competition selects at least 1,000 estimated units per eight hours at the chosen exit and nearby stock below one quarter of that volume. Competition has no effect on profit. These estimates describe the market. They cannot guarantee that your batch will sell.
+
+[Decision and research](docs/21-supported-trade-comparison.md)
 
 ## Neutral → Alliance
 

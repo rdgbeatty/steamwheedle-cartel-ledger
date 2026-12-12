@@ -24,3 +24,7 @@
 
 - In [the Copper Ore fixture](../test/resale.test.mjs), zero settings give 5 units and 1,050c profit. Set sellPrice to 100c. At one miss and 10% drop, only the 2 units at 500c survive. Gross 1,800c less 90c fee, 40c lost and 1,000c cost gives 670c. Verify individual sliders, zero and missing vendor data, exact break-even, malformed depth and a change in sort order.
 - Exercise both sliders in the Pages DOM tests, including independent tabs, dialog reconciliation and zero reset. Run npm run check and npm test. Follow AGENTS.md for decision records, verification, commit and push. No Worker deployment is needed.
+
+## Integration with the Dec 12 comparison
+
+The [optional comparison](21-supported-trade-comparison.md) now uses the validated resale ladder in shared/price-support.mjs. When adding the sliders, pass the same settings to renderSupport on resale and apply the same drop and lost-deposit arithmetic in directPlan for each candidate exit. Keep the support test at the original candidate price and apply stress once. Update the panel's zero-stress explanation and tests. Preserve the four-hour evidence requirement, coverage checks and eight-hour batch cap.

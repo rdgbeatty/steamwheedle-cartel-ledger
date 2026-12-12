@@ -1,3 +1,4 @@
+import { recentSales, priceEvidence, WINDOW } from './price-support.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -68,7 +69,7 @@ export class MarketCollector extends DurableObject {
     if (!this.env.BLIZZARD_CLIENT_ID || !this.env.BLIZZARD_CLIENT_SECRET)
       return { status: 'credentials-required' };
 
-    const houses = {};
+    const houses = {}, commodities = {};
     const sales = {};
     const returns = {};
     const failures = [];
@@ -84,6 +85,7 @@ export class MarketCollector extends DurableObject {
           if (!Number.isSafeInteger(result.source) || result.source <= Date.now() - RETENTION)
             throw Error('Missing or expired market source.');
           const { version, source, documents, commodityItems } = result;
+          commodities[faction] = new Set(commodityItems);
           const changed = version !== prior?.version;
           if (result.frame && (changed || force)) {
             const day = this.env.BOOKS.getByName('forever-us-pvp/' + Math.floor(source / DAY));
@@ -141,16 +143,25 @@ export class MarketCollector extends DurableObject {
       const salesRead = { ms: Date.now() - salesStarted, ok: !!saleRates, intervals: saleRates?.header.intervals };
       // Without usual prices the page cannot apply the usual-price rule; the snapshot still publishes.
       const usualStarted = Date.now();
-      const usual = await this.hordeUsual(Date.parse(houses.horde.observedAt)).catch(() => null);
+      const usual = await this.usualPrices(Date.parse(houses.horde.observedAt), SALES_HOUSE).catch(() => null);
       const usualRead = { ms: Date.now() - usualStarted, days: usual?.header.coveredDays ?? 0 };
-      const { body, rows, retainedAt } = await encodeSnapshot(houses, frames, catalog, startedAt, persistence, saleRates, usual).catch((error) => {
-        if (persistence && error instanceof SnapshotLimitError) return encodeSnapshot(houses, frames, catalog, startedAt, null, saleRates, usual);
+      const supportStarted = Date.now();
+      const support = await this.supportInputs(houses, frames, commodities, usual).catch(() => null);
+      const supportRead = { ms: Date.now() - supportStarted, ok: !!support };
+      const encode = (prefix, evidence) => encodeSnapshot(houses, frames, catalog, startedAt, prefix, saleRates, usual, evidence);
+      // Drop optional evidence before sacrificing the existing persistence prefix.
+      const { body, rows, retainedAt } = await encode(persistence, support).catch(async error => {
+        if (support) {
+          supportRead.ok = false;
+          try { return await encode(persistence, null); } catch (retry) { error = retry; }
+        }
+        if (persistence && error instanceof SnapshotLimitError) return encode(null, null);
         throw error;
       });
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
       await this.ctx.storage.put('published', { catalog: catalogVersion, versions });
-      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, returns, salesRead, usualRead };
+      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, returns, salesRead, usualRead, supportRead };
     } catch (error) {
       if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
       return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
@@ -228,16 +239,71 @@ export class MarketCollector extends DurableObject {
     }
   }
 
-  // Horde sale rates over the lookback ending at the Horde book's source hour.
-  // Usual Horde prices from the last 14 complete UTC days. Kept in memory for the day
-  // when every day object answered.
-  async hordeUsual(source) {
+  // Limit the extra RPC payload to commodities with a profitable spread before stress.
+  async supportInputs(houses, frames, commodities, hordeUsual) {
+    const targets = { alliance: new Map(), horde: new Map() };
+    for (let shard = 0; shard < SHARDS; shard++) {
+      const neutral = new Map(unpackBlock(frames.neutral[shard][0]).filter(([id, variant]) =>
+        !variant && commodities.neutral.has(id)).map(([id, , price]) => [id, price]));
+      const alliance = new Map();
+      for (const faction of ['alliance', 'horde']) {
+        const direct = faction === 'alliance';
+        const [chart, depth] = frames[faction][shard].map(unpackBlock);
+        for (const [i, [id, variant, min, units]] of chart.entries()) {
+          if (variant || !min || !commodities[faction].has(id)) continue;
+          if (direct) alliance.set(id, min);
+          const cost = (direct ? neutral : alliance).get(id);
+          if (!(cost > 0)) continue;
+          const levels = depth[i][2];
+          const ask = direct ? min : unitPercentile(levels, units);
+          if (cost >= ask * (direct ? 0.95 : ALLIANCE_BREAK_EVEN)) continue;
+          let nearby = 0;
+          for (const [price, quantity] of levels) {
+            if (price > min * 1.05) break;
+            nearby += quantity;
+          }
+          targets[faction].set(id, { ask, nearby });
+        }
+      }
+    }
+    const data = {}, header = { version: 1, window: WINDOW };
+    for (const faction of FACTIONS) {
+      const { id, observedAt } = houses[faction];
+      const to = Math.floor(Date.parse(observedAt) / HOUR), from = to - WINDOW + 1;
+      const ids = [...targets[faction === 'neutral' ? 'horde' : faction].keys()];
+      const intervals = [];
+      for (let d = Math.floor(from / 24); d <= Math.floor(to / 24); d++) {
+        const day = this.env.BOOKS.getByName('forever-us-pvp/' + d);
+        if (ids.length) intervals.push(...await day.readSales(from, to, id, ids));
+      }
+      data[faction] = recentSales(intervals, to);
+      header[faction] = data[faction].coverage;
+    }
+    const allianceUsual = await this.usualPrices(Date.parse(houses.alliance.observedAt), houses.alliance.id);
+    const rows = new Map();
+    for (const faction of ['alliance', 'horde']) {
+      const usual = faction === 'alliance' ? allianceUsual : hordeUsual;
+      for (const [id, { ask, nearby }] of targets[faction]) {
+        const evidence = priceEvidence(data[faction].items.get(id) ?? [], ask, usual?.prices.get(id + ':'), nearby);
+        if (faction === 'horde') {
+          const activity = data.neutral.items.get(id) ?? [];
+          evidence.neutralUnits = activity.reduce((sum, level) => sum + level[3], 0);
+        }
+        if (!rows.has(id)) rows.set(id, {});
+        rows.get(id)[faction] = evidence;
+      }
+    }
+    return { header, rows };
+  }
+
+  // Median of daily medians from the preceding 14 complete UTC days, cached by house.
+  async usualPrices(source, house) {
     const today = Math.floor(source / DAY), from = today - USUAL_PRICE_DAYS, to = today - 1;
-    if (this.usualCache?.from === from) return this.usualCache.value;
+    if (this.usualCache?.[house]?.from === from) return this.usualCache[house].value;
     const lists = new Map();
     let coveredDays = 0, complete = true;
     for (let d = from; d <= to; d++) {
-      const blob = await this.env.BOOKS.getByName('forever-us-pvp/' + d).usualPrices(SALES_HOUSE, d).catch(() => { complete = false; return null; });
+      const blob = await this.env.BOOKS.getByName('forever-us-pvp/' + d).usualPrices(house, d).catch(() => { complete = false; return null; });
       if (!blob) continue;
       coveredDays++;
       for (const [itemId, variant, price] of JSON.parse(inflateSync(blob).toString())) {
@@ -251,8 +317,8 @@ export class MarketCollector extends DurableObject {
       list.sort((a, b) => a - b);
       prices.set(key, { price: list[Math.floor((list.length - 1) / 2)], days: list.length });
     }
-    const value = { header: { version: 1, house: SALES_HOUSE, fromDay: from, toDay: to, days: USUAL_PRICE_DAYS, coveredDays }, prices };
-    if (complete) this.usualCache = { from, value };
+    const value = { header: { version: 1, house, fromDay: from, toDay: to, days: USUAL_PRICE_DAYS, coveredDays }, prices };
+    if (complete) (this.usualCache ??= {})[house] = { from, value };
     return value;
   }
 
@@ -391,7 +457,7 @@ export function salesFloors(frames) {
   return floors;
 }
 
-export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null, sales = null, usual = null) {
+export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null, sales = null, usual = null, support = null) {
   const retainedAt = Math.min(Date.parse(catalog.retainedAt), ...Object.values(houses).map((h) => Date.parse(h.observedAt)));
   if (!(retainedAt > now - RETENTION)) throw Error('Cannot publish an expired market snapshot.');
   const header = {
@@ -402,6 +468,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
     // ask, and Horde sales per base item. Older Pages builds ignore them.
     // Version 2 adds sold price levels and the usual Horde price on candidate rows.
     scoreVersion: 2,
+    ...(support ? { support: support.header } : {}),
     ...(sales ? { hordeSales: sales.header } : {}),
     ...(usual ? { hordeUsual: usual.header } : {})
   };
@@ -431,6 +498,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
         }
         const batch = mergeRows({ items: catalogBuckets[shard++] }, bucket);
         for (const row of batch) {
+          if (!row.variant && support?.rows.has(row.id)) row.support = support.rows.get(row.id);
           // Only rows with a Horde price can be scored.
           const estimate = row.quotes.horde?.p5Buyout ? hordeSales.get(row.id) : null;
           if (estimate) row.hordeSales = estimate;

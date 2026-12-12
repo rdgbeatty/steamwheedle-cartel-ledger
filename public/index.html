@@ -72,6 +72,28 @@
             <option value="none">None</option>
           </select></label>
         </div>
+        <details class="support" id="market-support">
+          <summary>Compare prices with Horde sales <span class="fine">Experimental · commodities</span></summary>
+          <div class="support-tools">
+            <label>Show<select id="market-support-mode">
+              <option value="all">All candidates</option>
+              <option value="positive">Profitable batches</option>
+              <option value="light">High demand / low competition</option>
+              <option value="rise">Supported increases</option>
+              <option value="weak">Weak or unsupported asks</option>
+            </select></label>
+            <span class="fine" id="market-support-status" role="status"></span>
+          </div>
+          <div class="table-scroll" id="market-support-table">
+            <table aria-label="Horde price support comparison">
+              <thead><tr><th>Item</th><th>Horde 5% ask</th><th>Supported profit</th><th>Buy / cost</th><th>Horde exit</th><th>Demand / 8h</th><th>Nearby stock</th><th>Neutral route</th></tr></thead>
+              <tbody id="market-support-rows"></tbody>
+            </table>
+          </div>
+          <button id="market-support-more" type="button" hidden>Show more</button>
+          <p class="fine">Requires sales estimates at or above the exit in at least 4 distinct hours. Possible expirations are excluded. Nearby stock counts Horde units within 5% of the minimum. High demand / low competition means at least 1,000 units per 8h and nearby stock below 25% of that volume. Supply never reduces profit.</p>
+          <p class="fine">Your share, misses and price drop apply. Spike rules affect only the original score. Either score can clear the trade filters. Neutral activity covers all prices and does not limit the batch. Expand a price assessment to inspect the estimates. The original rankings follow below.</p>
+        </details>
         <p id="market-spread-status" class="fine" aria-live="polite" hidden></p>
         <p id="trade-filter-error" class="notice error" hidden></p>
         <p id="score-notice" class="notice" hidden></p>
@@ -107,6 +129,28 @@
         <span class="fine resale-basis">Buy neutral · Sell at Alliance minimum · 5% sale fee</span>
         <span id="resale-count" class="fine"></span>
       </div>
+      <details class="support" id="resale-support">
+        <summary>Compare prices with Alliance sales <span class="fine">Experimental · commodities</span></summary>
+        <div class="support-tools">
+          <label>Show<select id="resale-support-mode">
+            <option value="all">All candidates</option>
+            <option value="positive">Profitable batches</option>
+            <option value="light">High demand / low competition</option>
+            <option value="rise">Supported increases</option>
+            <option value="weak">Weak or unsupported asks</option>
+          </select></label>
+          <span class="fine" id="resale-support-status" role="status"></span>
+        </div>
+        <div class="table-scroll" id="resale-support-table">
+          <table aria-label="Alliance price support comparison">
+            <thead><tr><th>Item</th><th>Alliance ask</th><th>Supported profit</th><th>Buy / cost</th><th>Alliance exit</th><th>Demand / 8h</th><th>Nearby stock</th></tr></thead>
+            <tbody id="resale-support-rows"></tbody>
+          </table>
+        </div>
+        <button id="resale-support-more" type="button" hidden>Show more</button>
+        <p class="fine">Requires sales estimates at or above the exit in at least 4 distinct hours. Possible expirations are excluded. Nearby stock counts Alliance units within 5% of the minimum. High demand / low competition means at least 1,000 units per 8h and nearby stock below 25% of that volume. Supply never reduces profit.</p>
+        <p class="fine">Profit assumes an Alliance sale after the 5% fee. No deposit loss or extra price drop is assumed. Expand a price assessment to inspect the estimates. The original rankings follow below.</p>
+      </details>
       <p id="resale-spread-status" class="fine" aria-live="polite" hidden></p>
       <p id="resale-volume-hint" class="fine" hidden>Uses Alliance buyout stock as a volume proxy, not completed sales. Neutral stock is not a minimum.</p>
       <p id="resale-filter-error" class="notice error" hidden></p>

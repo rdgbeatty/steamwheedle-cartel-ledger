@@ -15,6 +15,7 @@ export const siteAssets = [
   'public/cycle-charts.mjs',
   'shared/market.mjs',
   'shared/resale.mjs',
+  'shared/price-support.mjs',
   'shared/trade.mjs',
   'shared/spread-persistence.mjs',
   'shared/items.mjs',

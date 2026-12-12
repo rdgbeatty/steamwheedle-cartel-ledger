@@ -801,3 +801,36 @@ test('Cycle Finder folds progressively loaded days, opens the exact ladder, and 
     assert.match(get('incomplete-results').textContent, /12 outside the window/);
   });
 });
+
+test('both comparison panels work offline, filter independently and leave original rankings intact', async () => {
+  const initialSnapshot = marketSnapshotFixture();
+  const coverage = { fresh: true, hours: 16, observations: 16 };
+  initialSnapshot.support = { version: 1, window: 16, alliance: coverage, horde: coverage, neutral: coverage };
+  const evidence = price => ({ levels: [{ price, raw: 2400, units: 2100, active: 8 }],
+    nearby: 50, usual: { price: 90, days: 14 }, neutralUnits: 2 });
+  initialSnapshot.rows[0].support = { alliance: evidence(125), horde: evidence(180) };
+  await withUI({ initialSnapshot }, async ({ elements, calls, refreshSnapshot }) => {
+    const before = elements['resale-rows'].textContent;
+    for (const view of ['resale', 'market']) {
+      await elements[view + '-tab'].trigger();
+      const panel = elements[view + '-support'];
+      panel.open = true;
+      await panel.trigger('toggle');
+      const body = elements[view + '-support-rows'];
+      assert.match(body.textContent, /Copper Ore/);
+      assert.match(body.textContent, /Supported increase/);
+      assert.match(body.textContent, /2,400 → 2,100/);
+      if (view === 'resale') assert.equal(elements['resale-rows'].textContent, before);
+      const mode = elements[view + '-support-mode'];
+      mode.value = 'weak';
+      await mode.trigger('input');
+      assert.equal(body.children.length, 0);
+      mode.value = 'all';
+      await mode.trigger('input');
+    }
+    assert.equal(calls.length, 1);
+    await refreshSnapshot(marketSnapshotFixture());
+    assert.match(elements['market-support-status'].textContent, /no price support data/);
+    assert.equal(elements['market-support-rows'].children.length, 0);
+  });
+});

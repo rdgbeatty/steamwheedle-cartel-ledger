@@ -1,3 +1,4 @@
+import { taggedInterval } from './price-support.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -204,7 +205,8 @@ export class BookDay extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO usual(house, hour, body) VALUES(?,?,?)', house, keyed[0], await seal(this.keys.get(keyed[0]), body));
     return bytes(body);
   }
-  async readSales(from, to, house = null) {
+  async readSales(from, to, house = null, supportIds = null) {
+    const selected = supportIds && new Set(supportIds);
     if (!this.hasSales()) return [];
     const rows = this.sql.exec(
       'SELECT hour,house,body FROM sales WHERE hour BETWEEN ? AND ?' + (house ? ' AND house=?' : '') + ' ORDER BY hour,house,start',
@@ -217,7 +219,10 @@ export class BookDay extends DurableObject {
       const key = this.keys.get(hour);
       if (!key) throw Error('Publication key temporarily unavailable.');
       const estimate = decodeEstimate(bytes(await open(key, body)));
-      result.push({ hour, ...estimate, v: estimate.v ?? 1 });
+      if (selected) {
+        const interval = taggedInterval(hour, estimate, selected);
+        if (interval) result.push(interval);
+      } else result.push({ hour, ...estimate, v: estimate.v ?? 1 });
     }
     return result;
   }
