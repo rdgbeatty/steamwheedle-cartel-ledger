@@ -6,4 +6,4 @@ Prioritize market tables over setup and detail panels. Put **Collect now** next 
 
 ## AI decision
 
-Use a separate setup tab and shared table controls. Apply the four-hour rule to source publications too, so a check of unchanged data keeps stale prices visible. Filter and sort the saved snapshot before paginating so users can browse without extra market requests. [Local interface](../README.md#data-browser-and-category-filters)
+Use a separate setup tab and shared table controls. Apply the four-hour rule to source publications too, so a check of unchanged data keeps stale prices visible. Filter and sort the saved snapshot before paginating so users can browse without extra market requests. [Local interface](../../README.md#data-browser-and-category-filters)

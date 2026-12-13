@@ -6,4 +6,4 @@ Collect real Forever market data hourly and show historical price charts without
 
 ## AI decision
 
-Serve selected-item history from the Worker, group compressed books by source day in SQLite, and use expiring Workers KV keys to enforce retention through SQLite recovery. [Live runbook](../cloudflare/live/README.md), [collector decision](08-cloudflare-collector.md), [pilot measurements](../cloudflare/README.md#hosted-pilot-results)
+Serve selected-item history from the Worker, group compressed books by source day in SQLite, and use expiring Workers KV keys to enforce retention through SQLite recovery. [Live runbook](../../cloudflare/live/README.md), [collector decision](08-cloudflare-collector.md), [pilot measurements](../../cloudflare/README.md#hosted-pilot-results)

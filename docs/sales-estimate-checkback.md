@@ -1,6 +1,6 @@
 # Sales estimate check-back
 
-**Status: TODO, from Dec. 14, 2026.** The classifier began tagging ambiguous branches with the 19:00 UTC interval on Dec. 11, 2026. Wait for two to three full days of tagged intervals before checking. The owner asked to revisit the estimates once data exists. Any change to the fill-order rule needs the owner's approval: the rule is owner-confirmed. [Sales estimation rules](sales-estimation-rules.md) · [Ambiguity tags](sales-estimation-rules.md#ambiguity-tags) · [ADR 18](18-alliance-neutral-score.md)
+**Status: TODO, from Dec. 14, 2026.** The classifier began tagging ambiguous branches with the 19:00 UTC interval on Dec. 11, 2026. Wait for two to three full days of tagged intervals before checking. The owner asked to revisit the estimates once data exists. Any change to the fill-order rule needs the owner's approval: the rule is owner-confirmed. [Sales estimation rules](sales-estimation-rules.md) · [Ambiguity tags](sales-estimation-rules.md#ambiguity-tags) · [ADR 18](adr/18-alliance-neutral-score.md)
 
 ## Why
 

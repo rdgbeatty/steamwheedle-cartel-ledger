@@ -1,12 +1,12 @@
 # Handoff · Blackwater auction omissions · December 12, 2026
 
-**Start here.** Verify the first live batches and report how often auction IDs return after disappearing. The owner is leaving the collector running for several hours. Read [sales estimation rules](sales-estimation-rules.md) before interpreting counts. The owner approved the diagnostic, push and deployment and confirmed Workers Free. Any change to owner-approved sales rules needs a separate decision.
+**Start here.** The first live batches were verified on Dec. 12. See the [trade validation handoff](trade-validation-handoff.md#last-verified-state) for that result, then use the procedure below to measure how often auction IDs return after disappearing. Read [sales estimation rules](sales-estimation-rules.md) before interpreting counts. The owner approved the diagnostic, push and deployment and confirmed Workers Free. Any change to owner-approved sales rules needs a separate decision.
 
 ## Live state at handoff
 
 Commit `970c914` is on main. Cloudflare Worker `gathering-ledger` version `550e6046-aa8a-459d-bdcd-07a433a5753e` deployed around 22:14 UTC Dec 12 (5:14 p.m. Eastern). The manual run reused cached feeds, and the 22:15 scheduled poll saw unchanged sources around 21:29 UTC. Public status, snapshot (92,878 rows), history, sales and privacy checks passed. **No changed feed or diagnostic batch had been verified before handoff.** The first expected fresh publication was around 22:30 UTC. A first batch can record removals. A subsequent changed feed can detect returns.
 
-The [collector](../cloudflare/live/collector.mjs) writes the normal estimate before checking returns. [The diagnostic](../cloudflare/live/returns.mjs) stores missing IDs and quantities in private EXPIRY KV, with an absolute deadline 24 hours after the earlier feed source. It compares fresh arrivals against eligible batches newest first, once per returning ID, accepting equal or smaller quantities. Only aggregate results enter scheduled logs and KV metadata. It makes no corrections to books, estimates or scores. [ADR 20](20-auction-returns.md) · [Operations and sizing](../cloudflare/live/README.md#returning-auction-ids)
+The [collector](../cloudflare/live/collector.mjs) writes the normal estimate before checking returns. [The diagnostic](../cloudflare/live/returns.mjs) stores missing IDs and quantities in private EXPIRY KV, with an absolute deadline 24 hours after the earlier feed source. It compares fresh arrivals against eligible batches newest first, once per returning ID, accepting equal or smaller quantities. Only aggregate results enter scheduled logs and KV metadata. It makes no corrections to books, estimates or scores. [ADR 20](adr/20-auction-returns.md) · [Operations and sizing](../cloudflare/live/README.md#returning-auction-ids)
 
 ## What to check after several hours
 

@@ -1,0 +1,5 @@
+# ADR 20 — Measure returning auction IDs
+
+**Owner decision.** On Dec. 12, 2026 the owner authorized keeping auction IDs for up to 24 hours to detect omissions like the Dec. 11 Blackwater Briny Seafood Stew gap. This extends the previous-feed-only rule in [ADR 18](18-alliance-neutral-score.md) for missing IDs. The deadline runs from the last source observation. Sales rules remain subject to owner approval.
+
+**AI decision.** Use one expiring KV batch per house and last-seen UTC hour, holding only missing IDs and quantities. A fresh ID matching an earlier removal with equal or lower quantity contributes to anonymous return diagnostics. Price alone cannot identify a returning auction. Measure before adjusting estimates. At 106,264 disappearances per hour the packed records take about 41 MB for a full day. Read batches sequentially to limit memory. [Operations and measurements](../../cloudflare/live/README.md#returning-auction-ids) · [KV limits](https://developers.cloudflare.com/kv/platform/limits/)

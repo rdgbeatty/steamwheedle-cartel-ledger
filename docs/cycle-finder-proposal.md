@@ -1,5 +1,7 @@
 # Cycle Finder proposal
 
+**Status.** The manual Cycle Finder shipped. See [ADR 15](adr/15-cycle-finder.md) for the implemented defaults and test workflow.
+
 **Owner decision.** Explore commodity price cycles through a manual period slider inspired by the exoplanet transit search in EVE Online’s Project Discovery. This is a separate first experiment from the event detector in the [Shortage Watch briefing](shortage-watch-briefing.md).
 
 **AI decision (proposed).** Add **Cycle Finder** beside **Book depth** in the Pages item-history dialog. The views, defaults, and validation workflow below are proposals for the first implementation.
@@ -37,6 +39,6 @@ Use **Alliance Icecap (#13467)** to check that a brief spike stays visible, then
 
 ## Data path and scope
 
-Use the existing date-scoped `/api/commodity-books` endpoint with an explicit item ID. Load the requested dates progressively, keep the returned houses available for switching, and compute the fold in the browser. Once a range is loaded, dragging the slider should make **zero network requests**. Use source observation hours, honor corrected publications, and expire browser copies at the existing 90-day source-hour boundary. The proposal uses the current Pages and Workers Free architecture and requires no additional Blizzard collection. [Endpoint contract](../cloudflare/live/README.md#commodity-books) · [Book depth decision](13-book-depth.md)
+Use the existing date-scoped `/api/commodity-books` endpoint with an explicit item ID. Load the requested dates progressively, keep the returned houses available for switching, and compute the fold in the browser. Once a range is loaded, dragging the slider should make **zero network requests**. Use source observation hours, honor corrected publications, and expire browser copies at the existing 90-day source-hour boundary. The proposal uses the current Pages and Workers Free architecture and requires no additional Blizzard collection. [Endpoint contract](../cloudflare/live/README.md#commodity-books) · [Book depth decision](adr/13-book-depth.md)
 
 The first milestone is complete when a user can find the planted 30-hour rhythm, see the skipped cycle, and follow a real Squid heatmap cell through to the hourly ladder that produced it. Market-wide scanning can follow once manual use shows which patterns are worth surfacing.

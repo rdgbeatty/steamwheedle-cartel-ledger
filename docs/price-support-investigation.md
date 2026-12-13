@@ -1,12 +1,12 @@
 # Does demand support the asking price?
 
-Research, Dec 12, 2026. No change to the [approved score](18-alliance-neutral-score.md) or [sales rules](sales-estimation-rules.md).
+Research, Dec 12, 2026. No change to the [approved score](adr/18-alliance-neutral-score.md) or [sales rules](sales-estimation-rules.md).
 
 **Owner direction.** Keep high-volume markets attractive even when well supplied. Highlight unusually little competition for the volume. Distinguish an unsupported price jump, a rise with repeat buying, and a persistently expensive market with little demand.
 
 ## Historical check
 
-I sampled 157 base item IDs across both factions using the [daily commodity books](12-commodity-books-endpoint.md) for Dec 3–9 UTC. At 05, 13 and 21 UTC I required a nonempty book in every hour from 48 hours before through 8 hours after the observation. This yielded 2,901 observations across 296 item and house pairs. The availability requirement favors liquid markets and excludes stockouts. This was a market test without a cross-house profit filter.
+I sampled 157 base item IDs across both factions using the [daily commodity books](adr/12-commodity-books-endpoint.md) for Dec 3–9 UTC. At 05, 13 and 21 UTC I required a nonempty book in every hour from 48 hours before through 8 hours after the observation. This yielded 2,901 observations across 296 item and house pairs. The availability requirement favors liquid markets and excludes stockouts. This was a market test without a cross-house profit filter.
 
 For each observation I fixed a target at 90% of the current minimum. I counted how many of the 16 hourly intervals ending at that observation had any [archive-estimated sales](../shared/archive-sales.mjs) at or above that price. I then checked two outcomes independently over the next eight hours. Did at least two intervals show estimated sales at or above target? Did at least four hourly minimums stay at or above target?
 

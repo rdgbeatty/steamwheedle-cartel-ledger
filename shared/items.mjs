@@ -35,7 +35,7 @@ export function pageRows(rows, requested = 1, size = 100) {
   return { rows: rows.slice(start, start + size), page, pages, total: rows.length, start: rows.length ? start + 1 : 0, end: Math.min(start + size, rows.length) };
 }
 
-// Adds items read from the Forever game client (docs/19-game-client-items.md)
+// Adds items read from the Forever game client (docs/adr/19-game-client-items.md)
 // for IDs the catalog lacks, and fills missing catalog sell prices. Class and
 // subclass names come from catalog items with the same IDs.
 export const GAME_CLIENT_SOURCE = 'game-client';

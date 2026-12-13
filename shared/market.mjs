@@ -3,7 +3,7 @@ export const HISTORY_BATCH_HOURS = 7 * 24;
 export const MAX_COMMODITY_ITEMS = 4_000;
 
 // Community-correlated mapping; the ruleset segment alone does not filter auction books.
-// Evidence and unresolved empty-house slots: docs/02-us-pvp-markets.md.
+// Evidence and unresolved empty-house slots: docs/adr/02-us-pvp-markets.md.
 export const US_PVP = Object.freeze({
   game: 'forever', region: 'us', ruleset: 1, label: 'US PvP', locked: true,
   houses: Object.freeze({ alliance: 110, horde: 113, neutral: 116 }),

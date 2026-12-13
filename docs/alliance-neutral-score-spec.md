@@ -1,6 +1,8 @@
 # Alliance → Neutral trade score spec
 
-**Status.** Agreed with the owner on Dec. 10, 2026 and implemented on Dec. 11, 2026. It replaces **Profit × volume** and its listed-stock volume filters. [ADR 18](18-alliance-neutral-score.md) · [README section](../README.md#alliance--neutral-opportunities) · [Score calculation](../shared/trade-score.mjs) · [Trade screening decision](04-alliance-neutral-strategy.md)
+**Status.** Agreed with the owner on Dec. 10, 2026 and implemented on Dec. 11, 2026. It replaces **Profit × volume** and its listed-stock volume filters. [ADR 18](adr/18-alliance-neutral-score.md) · [README section](../README.md#alliance--neutral-opportunities) · [Score calculation](../shared/trade-score.mjs) · [Trade screening decision](adr/04-alliance-neutral-strategy.md)
+
+This spec records the original implementation. For current classifier behavior, including relist matching and ambiguity tags, use the [sales estimation rules](sales-estimation-rules.md). Vendor metadata now also comes from the [Forever game client](adr/19-game-client-items.md) where the API catalog has gaps. The [supported-price comparison](adr/21-supported-trade-comparison.md) is a separate, opt-in view.
 
 ## Goal
 
@@ -21,9 +23,9 @@ Rank each opportunity by the gold the owner would make from **one 8-hour Blackwa
   - A **SPIKE?** badge marks rows whose ask is above 1.5× the usual price, or where no Horde sale in 7 days reached the break-even for a post at the Alliance minimum.
   - Per-item typical price moves in place of the fixed price drop are deferred.
 - **Sales estimation** uses an auction-ID classifier for new hours and an archive estimator only for earlier hours. Keep the archive estimator separate so it can be deleted within 90 days of the classifier's start.
-- **Retention.** Retain hourly sales estimates for 90 days, like the market books. Keep auction IDs and time-left values only until the next feed has been compared, for 24 hours at most. They must never remain in any copy for more than 30 days. [Retention decision](05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
+- **Retention.** Retain hourly sales estimates for 90 days, like the market books. Keep auction IDs and time-left values only until the next feed has been compared, for 24 hours at most. They must never remain in any copy for more than 30 days. [Retention decision](adr/05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
 - **Unknown vendor value.** Show "Deposit unknown". The row stays visible at zero misses and is hidden when the misses slider is above zero. The owner will review the gap once the site is live.
-- **Relists (2026-12-11).** A listing that could not have expired and disappears while new listings of the same item appear at a lower price counts as relisted, not sold. Track relisted units per hour in both estimators. [ADR 18](18-alliance-neutral-score.md)
+- **Relists (2026-12-11).** A listing that could not have expired and disappears while new listings of the same item appear at a lower price counts as relisted, not sold. Track relisted units per hour in both estimators. [ADR 18](adr/18-alliance-neutral-score.md)
 - **Neutral route activity** is a separate follow-up. [Neutral route activity](neutral-route-activity.md)
 
 ## Score
@@ -83,7 +85,7 @@ g(a) = [r·(0.8075·H − a) − 0.85·x·(0.95·r·H + (1 − r)·a)] / (0.85 +
   - Replace **minimum profit × volume** with **minimum score** (default 1g).
   - Remove the listed-stock **Filter low volume** checkbox and its both/either setting.
   - The price-basis selector does not affect this score; hide it on this tab or label it.
-  - Until the spike decision is made, the profitable-observations filter serves as the steady-trade screen.
+  - The profitable-observations filter remains available alongside the spike rules.
 - **Rows without a score:**
   - *Deposit unknown*: follow the owner decision above.
   - *Sales unknown*: there is no estimate in the lookback, which includes equipment before ID data exists. List these after the scored rows with the reason.

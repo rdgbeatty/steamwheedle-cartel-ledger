@@ -1,6 +1,6 @@
 # Neutral route activity
 
-**Status: TODO.** This work starts after the auction-ID sales classifier in the [Alliance → Neutral score spec](alliance-neutral-score-spec.md#id-classifier-permanent) is collecting data. On Dec. 10, 2026, the owner said these observations are important and asked for a separate record.
+**Status: TODO.** The [auction-ID sales classifier](sales-estimation-rules.md) is live. The favorable-offer analysis below is still pending. On Dec. 10, 2026, the owner said these observations are important and asked for a separate record.
 
 ## Why it matters
 

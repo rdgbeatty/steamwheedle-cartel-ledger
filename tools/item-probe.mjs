@@ -2,7 +2,7 @@
 //   node tools/item-probe.mjs install   copy the addon and write its item list
 //   node tools/item-probe.mjs import    read the addon's saved results
 // The item list holds the auctioned items that Blizzard's Forever item API
-// does not return. See addon/LedgerItemProbe and docs/19-game-client-items.md.
+// does not return. See addon/LedgerItemProbe and docs/adr/19-game-client-items.md.
 // The imported file is committed and merged into the catalog by the Worker.
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';

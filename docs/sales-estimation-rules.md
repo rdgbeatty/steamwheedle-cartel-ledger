@@ -1,6 +1,6 @@
 # Sales estimation rules
 
-This is the reference for how the project turns auction feeds into hourly **sold**, **expired** and **relisted** units. Read it before changing the estimators or using their output, for example as the Horde sales cap in the [Alliance → Neutral score](alliance-neutral-score-spec.md). [ADR 18](18-alliance-neutral-score.md) · [Operations](../cloudflare/live/README.md#sales-estimates)
+This is the reference for how the project turns auction feeds into hourly **sold**, **expired** and **relisted** units. Read it before changing the estimators or using their output, for example as the Horde sales cap in the [Alliance → Neutral score](alliance-neutral-score-spec.md). [ADR 18](adr/18-alliance-neutral-score.md) · [Operations](../cloudflare/live/README.md#sales-estimates)
 
 ## Biases to remember
 
@@ -17,11 +17,11 @@ This is the reference for how the project turns auction feeds into hourly **sold
 3. **Could have expired.** A commodity follows the fill-order rule. An item counts as expired.
 4. **Fill-order rule** ([`shared/fill-order.mjs`](../shared/fill-order.mjs), permanent; owner-confirmed). Commodity purchases fill cheapest first. The floor is the cheapest previous price that stayed fully listed. A removal at or below the floor is sold. One above it went unbought: it expired, was cancelled or was repriced.
 5. **Relist rule** ([`shared/relist.mjs`](../shared/relist.mjs), permanent; owner decision of Dec. 11, 2026). It applies to units that would otherwise count as sold. Such units count as relisted when new units of the same item appear at a strictly lower price in the same interval. For equipment, the variant must also match. Matching runs from the cheapest units, and each new unit explains at most one removed unit. Unmatched units remain sold. Expiries and partial fills are never relisted.
-6. **Archive estimator** ([`shared/archive-sales.mjs`](../shared/archive-sales.mjs), **temporary, retires on Mar. 10, 2027**). It compares consecutive hourly commodity ladders. A decrease below the cheapest level that did not fall is sold, subject to the relist rule. Other decreases count as removed. Equipment is skipped. It covers only hours before the first version 2 ID interval.
+6. **Archive estimator** ([`shared/archive-sales.mjs`](../shared/archive-sales.mjs), **temporary, retires on Mar. 10, 2027**). It compares consecutive hourly commodity ladders. A decrease below the cheapest level that did not fall is sold, subject to the relist rule. Other decreases count as removed. Equipment is skipped. For each house, archive intervals can end at or before the start of its first version 2 ID interval.
 
 ## Ambiguity tags
 
-Since Dec. 11, 2026, each ID interval also records units that passed through a branch that cannot tell a purchase from another outcome. Intervals carry `ambiguity: 1`. Each item has a sixth field, `[soldMaybeExpiredAtFloor, soldMaybeExpiredBelowFloor, soldMaybeExpiredNoFloor, repostSuspect, expiredMaybeSold]`. Each price level adds a fifth number: sold units that may have expired, the sum of the first three tags. `/api/sales` reports these as named fields under `ambiguous`. Tags are diagnostics: sold, expired and relisted units are unchanged, and the score does not use the tags yet. Earlier intervals have no tags, which means *unknown*, not zero.
+Since Dec. 11, 2026, each ID interval also records units that passed through a branch that cannot tell a purchase from another outcome. Intervals carry `ambiguity: 1`. Each item has a sixth field, `[soldMaybeExpiredAtFloor, soldMaybeExpiredBelowFloor, soldMaybeExpiredNoFloor, repostSuspect, expiredMaybeSold]`. Each price level adds a fifth number: sold units that may have expired, the sum of the first three tags. `/api/sales` reports these as named fields under `ambiguous`. The tags leave the recorded sold, expired and relisted counts intact. The [optional trade comparison](../README.md#comparing-prices-with-sales) excludes possible expirations from its evidence, while the default score uses the recorded sold counts. Earlier intervals without tags have unknown ambiguity.
 
 - **`soldMaybeExpiredAtFloor`** (sold): the listing could have expired and was priced exactly at the floor. A listing at the same price stayed whole, which suggests nobody bought at that price. One example is the Searing Gourd seller who reposts 2-hour batches at 3g.
 - **`soldMaybeExpiredBelowFloor`** (sold): the listing could have expired and was priced below the floor. This fits a purchase, but the cheapest listing may simply have run out.
@@ -34,5 +34,5 @@ Since Dec. 11, 2026, each ID interval also records units that passed through a b
 ## Records
 
 - **Estimate versions.** Version 1 ID intervals, from Dec. 10–11, 2026, predate the relist rule and overcount sales. Readers must treat them as superseded. The archive backfill may cover their hours.
-- **Gaps.** A gap remains a gap. The sale rate is units sold divided by covered hours. The classifier never falls back to the archive, and the archive never writes hours from the classifier's start onward.
-- **Retention.** Estimates are anonymous and kept for 90 days. Previous-feed state expires within 24 hours. The [return diagnostic](20-auction-returns.md) also keeps missing IDs and quantities in private KV for up to 24 hours from last observation. [Retention decision](05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
+- **Gaps.** A gap remains a gap. The sale rate is units sold divided by covered hours. The classifier never falls back to the archive, and the archive leaves gaps after the first current ID interval begins.
+- **Retention.** Estimates are anonymous and kept for 90 days. Previous-feed state expires within 24 hours. The [return diagnostic](adr/20-auction-returns.md) also keeps missing IDs and quantities in private KV for up to 24 hours from last observation. [Retention decision](adr/05-blizzard-api-terms.md#owner-retention-decision-2026-12-10)
