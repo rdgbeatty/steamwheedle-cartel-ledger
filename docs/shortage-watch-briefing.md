@@ -24,6 +24,12 @@ The owner sees a partial purchase and an immediate full clear as sizes of the sa
 
 Before the Nov. 30 jump, clearing 2,890 Squid under 10s cost 95.1114g. With a 5% Alliance cut and no lost deposits, the 50.70s next ask required **198 units (6.9%)** to recover that cost. A 15s exit required **668 units (23.1%)**. Only 69 units were posted at the next surviving ask, and the next hourly snapshot had 19s listings. A quantity-supported price, such as the ask for the 20th unit, is worth testing as a signal. The commodity endpoint supplies unit asks and quantities. The single-hour `/api/book` also supplies exact grouped buyout totals and offer counts for purchase-cost checks. [Pre-jump ladder](https://gathering-ledger.gathering-ledger.workers.dev/api/book?item=13755&house=110&from=498891&to=498891) · [Endpoint contract](../cloudflare/live/README.md#commodity-books)
 
+## Manual Cycle Finder replay
+
+- Compare the Nov. 28 and Nov. 30 Alliance Raw Winter Squid episodes above. Check the different stock changes before each spike and the time until cheap stock returned. Select a heatmap cell to open the hourly ladder in Book depth.
+- Use the Nov. 29 Alliance Icecap episode above to check that a brief spike stays visible. Compare it with a liquid item chosen before inspecting its price history.
+- In the synthetic replay, a spike repeats every 30 hours with one skipped cycle. The peaks drift at a 24-hour trial period and align at 30 hours, with the skipped cycle still visible. [Cycle folding test](../test/cycle-fold.test.mjs)
+
 ## Replay and cycle heatmap proposals
 
 - **Start with a small replay.** Use Squid, Icecap, and a handful of liquid comparison items to check event detection on known windows. Choose the cheap threshold using only data available at the decision hour and hold it fixed through that event's replay. Record when the cheap tier drains, when a quantity-supported higher ask becomes available, how long it holds, and when meaningful cheaper depth returns. Mark missing coverage and events whose refill falls beyond the replay window.
