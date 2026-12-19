@@ -2,6 +2,12 @@
 
 **Status: TODO.** The [auction-ID sales classifier](sales-estimation-rules.md) is live. The favorable-offer analysis below is still pending. On Dec. 10, 2026, the owner said these observations are important and asked for a separate record.
 
+## Dec 19 feasibility check
+
+In the seven days through Dec 19 at 13 UTC, [the review](trade-validation-review.md) found favorable neutral stock in 136 of 167 comparable hours for Small Egg, 40/167 for Runecloth, 23/167 for Darkclaw Lobster and 8/152 for Searing Gourd. Required both house observations and a Horde ask. Counted each hour once at the 95% threshold below. The same listing can span many hours.
+
+**AI recommendation.** Start with hours of exposure and estimated units taken. Judge each removal against the preceding observed Horde price, when the offer was visible. Separate possible expirations, relists, other removals and gaps. A partial fill is stronger evidence than a whole listing vanishing. Existing summaries cannot reliably count distinct posts or prove an offer went ignored until expiry. Keep mixed evidence visible and leave the score unchanged.
+
 ## Why it matters
 
 The Alliance → Neutral trade depends on a Horde-side trader buying the owner's Blackwater offer. Today, a quiet neutral book has two possible meanings: nobody is offering the trade, or offers are being made and ignored. These call for opposite actions. An unworked route is the inactive market the owner is looking for. Ignored offers suggest that no counterparty is acting, even though the spread looks good.

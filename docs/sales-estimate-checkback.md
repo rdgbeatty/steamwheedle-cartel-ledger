@@ -1,6 +1,10 @@
 # Sales estimate check-back
 
-**Status: TODO, from Dec. 14, 2026.** The classifier began tagging ambiguous branches with the 19:00 UTC interval on Dec. 11, 2026. Wait for two to three full days of tagged intervals before checking. The owner asked to revisit the estimates once data exists. Any change to the fill-order rule needs the owner's approval: the rule is owner-confirmed. [Sales estimation rules](sales-estimation-rules.md) · [Ambiguity tags](sales-estimation-rules.md#ambiguity-tags) · [ADR 18](adr/18-alliance-neutral-score.md)
+**[Dec 19 review](trade-validation-review.md#sales-estimate-check-back).** Tagged intervals, both backtests and the wowfah comparison were reviewed. Forever AH returned HTTP 503. No sales rules changed.
+
+## Original brief
+
+The classifier began tagging ambiguous branches with the 19:00 UTC interval on Dec. 11, 2026. The owner asked to revisit the estimates once data exists. Any change to the fill-order rule needs the owner's approval: the rule is owner-confirmed. [Sales estimation rules](sales-estimation-rules.md) · [Ambiguity tags](sales-estimation-rules.md#ambiguity-tags) · [ADR 18](adr/18-alliance-neutral-score.md)
 
 ## Why
 
@@ -26,4 +30,4 @@ A backtest on Dec. 11 found that Searing Gourd's Horde "sales" were mostly 2-hou
 - Whether the sales-at-price spike rule should exclude units that may have expired. Each price level already records them.
 - Whether `repostSuspect` units should move to relisted.
 
-Also repeat the Small Egg and Runecloth comparison after Dec. 17, when ID estimates cover the full 7-day lookback.
+The Dec 19 review includes the full seven-day ID comparison for Small Egg and Runecloth.

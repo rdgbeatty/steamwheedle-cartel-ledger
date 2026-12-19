@@ -1,5 +1,9 @@
 # Handoff · Blackwater auction omissions · December 12, 2026
 
+**[Dec 19 review](trade-validation-review.md#collector-and-returning-auctions).** All three houses showed a synchronized return. The next question is which estimates were affected.
+
+## Original brief
+
 **Start here.** The first live batches were verified on Dec. 12. See the [trade validation handoff](trade-validation-handoff.md#last-verified-state) for that result, then use the procedure below to measure how often auction IDs return after disappearing. Read [sales estimation rules](sales-estimation-rules.md) before interpreting counts. The owner approved the diagnostic, push and deployment and confirmed Workers Free. Any change to owner-approved sales rules needs a separate decision.
 
 ## Live state at handoff

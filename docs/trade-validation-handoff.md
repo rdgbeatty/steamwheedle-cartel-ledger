@@ -1,5 +1,9 @@
 # Trade validation handoff · Dec 12, 2026
 
+**[Dec 19 review](trade-validation-review.md).** The first multi-day replay is complete for a sample. Broader testing needs cheaper historical sales reads.
+
+## Original brief
+
 **Start here.** The comparison is live and optional on both routes. The next decision is whether the evidence justifies changing any default rankings or sales rules. Read the [sales estimation rules](sales-estimation-rules.md) before using counts. [ADR 21](adr/21-supported-trade-comparison.md) records the owner's direction. Keep the original defaults and classifier intact pending owner approval. The [Neutral → Alliance resale sliders](adr/22-neutral-resale-sliders.md) shipped in `065d9e3` and apply to the optional comparison too.
 
 ## What to check and when

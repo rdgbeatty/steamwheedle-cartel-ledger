@@ -25,7 +25,7 @@ Expand **Compare prices with Alliance sales** or **Compare prices with Horde sal
 - **Profit.** Test the current ask, the usual price when lower, the fourth-highest hourly peak and up to eight volume quantiles below the ask. At each supported exit, cap purchases at eight hours of estimated demand (eligible units × 8 / covered hours, rounded down). Take only profitable units from the cheapest levels. Show the highest positive profit among tested exits. Direct resale applies the price drop to each candidate exit and deducts the 5% Alliance fee and lost deposits. The demand test uses the candidate price before the drop. The other direction uses the supported Horde exit before the split, misses and drop. The neutral column shows competing units at or below the proposed list price and estimated eight-hour activity at any price. Quiet neutral markets remain eligible.
 - **Discovery.** Nearby stock counts destination units through 105% of its minimum. High demand / low competition selects at least 1,000 estimated units per eight hours at the chosen exit and nearby stock below one quarter of that volume. Competition has no effect on profit. These estimates describe the market. They cannot guarantee that your batch will sell.
 
-[Decision and research](docs/adr/21-supported-trade-comparison.md)
+[Decision and research](docs/adr/21-supported-trade-comparison.md) · [Dec 19 trade review](docs/trade-validation-review.md)
 
 ## Neutral → Alliance
 
@@ -103,8 +103,10 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 ## To do
 
 - **2027-03-10:** Retire the temporary archive sales estimator: delete `shared/archive-sales.mjs`, the collector's `backfillSales` and `/api/collector/backfill`, and the **archive** method badge. The auction-ID classifier started on 2026-12-10. [Archive estimator](docs/alliance-neutral-score-spec.md#archive-estimator-temporary)
-- Build [neutral route activity](docs/neutral-route-activity.md) using the ID-based sales classifier's observations.
-- **From 2026-12-14:** Check the sales estimates' ambiguity tags against outside sites and the Searing Gourd and Small Egg backtests, then bring the rule for sales that may have expired to the owner. [Check-back](docs/sales-estimate-checkback.md)
+- Test showing batch size as a share of eight-hour demand and recalculating profit for a smaller batch. [Dec 19 findings and priorities](docs/trade-validation-review.md)
+- Build [neutral route activity](docs/neutral-route-activity.md) using favorable offers and their outcomes. Keep quiet routes eligible.
+- Reduce historical sales read CPU before repeating the comparison on a wider sample. Retry the [Forever AH check](docs/trade-validation-review.md#outside-comparison) when available.
+- Check which removal classifications are affected by [returning auctions](docs/trade-validation-review.md#collector-and-returning-auctions) within the existing 24-hour limit.
 - Investigate Cloudflare backups and rehearse a restore of market books and their expiring keys while preserving the retention policy.
 
 ## Validation and limitations
