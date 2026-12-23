@@ -449,10 +449,16 @@ export class BookDay extends DurableObject {
     }
     return result;
   }
-  // Tagged sale levels for the price comparison.
-  async readSales(from, to, house, ids) {
-    const selected = new Set(ids);
-    return (await this.salesIntervals(from, to, house, ids)).map((estimate) => taggedInterval(estimate.hour, estimate, selected)).filter(Boolean);
+  // Tagged sale levels for the price comparison. Each window is { kind, from, to, ids }. One
+  // read serves them all, and the result has one interval list per window.
+  async readSupport(house, windows) {
+    const estimates = await this.salesIntervals(Math.min(...windows.map(({ from }) => from)), Math.max(...windows.map(({ to }) => to)),
+      house, [...new Set(windows.flatMap(({ ids }) => ids))]);
+    return windows.map(({ kind, from, to, ids }) => {
+      const selected = new Set(ids);
+      return estimates.filter(({ hour }) => hour >= from && hour <= to)
+        .map((estimate) => taggedInterval(estimate.hour, estimate, selected, kind)).filter(Boolean);
+    });
   }
   async getKey(hour, create = false) {
     if (hour <= hourNow() - 2160) return null;

@@ -1,14 +1,28 @@
-// Only tagged ID intervals can distinguish missing evidence from zero potential expiries.
-export const WINDOW = 16;
-const HOUR = 3600000;
+import { SUPPORT_RULES } from '../../shared/price-support.mjs';
 
-export function taggedInterval(hour, estimate, selected) {
+const HOUR = 3600000, REPOST_SUSPECT = 3;
+
+// Only tagged ID intervals can distinguish missing evidence from zero ambiguous removals.
+// Commodities drop possible expirations. Items never carry that tag, so they drop repost
+// suspects. The count is per item, so the dearest sales go first and an exit is never overstated.
+export function taggedInterval(hour, estimate, selected, kind = 'commodity') {
   if (estimate.method !== 'id' || estimate.ambiguity !== 1 || !(estimate.v >= 2)) return null;
-  const elapsed = estimate.elapsed[1];
+  const item = kind === 'item', elapsed = estimate.elapsed[item ? 0 : 1];
   if (!(elapsed > 0 && elapsed <= 2 * HOUR)) return null;
   const sales = [];
-  for (const [id, commodity, sold, , levels] of estimate.items) {
-    if (!commodity || !sold || (selected && !selected.has(id))) continue;
+  for (const [id, commodity, sold, , levels, , tags] of estimate.items) {
+    if (!commodity !== item || !sold || (selected && !selected.has(id))) continue;
+    if (item) {
+      let suspects = tags?.[REPOST_SUSPECT];
+      if (!(suspects >= 0 && suspects <= sold)) return null;
+      for (const [price, units] of [...levels].sort(([a], [b]) => b - a)) {
+        if (!units) continue;
+        const dropped = Math.min(units, suspects);
+        suspects -= dropped;
+        sales.push([id, price, units, units - dropped]);
+      }
+      continue;
+    }
     for (const [price, units, , , maybe] of levels) {
       if (!units) continue;
       if (!(maybe >= 0 && maybe <= units)) return null;
@@ -18,11 +32,11 @@ export function taggedInterval(hour, estimate, selected) {
   return { hour, elapsed, sales };
 }
 
-export function recentSales(intervals, to) {
+export function recentSales(intervals, to, window = SUPPORT_RULES.commodity.window) {
   const items = new Map(), hours = new Set();
   let elapsed = 0;
   for (const { hour, elapsed: ms, sales } of intervals) {
-    if (hour <= to - WINDOW || hour > to) continue;
+    if (hour <= to - window || hour > to) continue;
     hours.add(hour);
     elapsed += ms;
     for (const [id, price, units, kept] of sales) {

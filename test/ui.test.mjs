@@ -63,6 +63,7 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFi
   elements['min-unit-profit'].value = '0'; elements['min-score'].value = '0'; elements['alliance-cheaper'].checked = true;
   Object.assign(elements['score-share'], { value: '50' }); Object.assign(elements['score-misses'], { value: '1' }); Object.assign(elements['score-drop'], { value: '10' }); Object.assign(elements['spike-rule'], { value: 'both' });
   elements['history-depth-house'].value = '110';
+  for (const view of ['market', 'resale']) for (const name of ['mode', 'kind']) elements[`${view}-support-${name}`].value = 'all';
   Object.assign(elements['history-cycle-period'], { min: '1', max: '168' });
   const buttons = [...html.matchAll(/data-sort="([^"]+)"/g)].map((match) => {
     const key = match[1];
@@ -946,6 +947,11 @@ test('both comparison panels work offline, filter independently and leave origin
   const evidence = price => ({ levels: [{ price, raw: 2400, units: 2100, active: 8 }],
     nearby: 50, usual: { price: 90, days: 14 }, neutralUnits: 2 });
   initialSnapshot.rows[0].support = { alliance: evidence(125), horde: evidence(180) };
+  const longer = { fresh: true, hours: 47.5, observations: 48 };
+  initialSnapshot.support.items = { window: 48, alliance: longer, horde: longer, neutral: longer };
+  const steady = price => ({ ...evidence(price), levels: [{ price, raw: 30, units: 24, active: 7 }] });
+  initialSnapshot.rows.push({ ...structuredClone(initialSnapshot.rows[0]), id: 9001, key: '9001:', name: 'Test Shield',
+    support: { item: true, alliance: steady(125), horde: steady(180) } });
   await withUI({ initialSnapshot }, async ({ elements, calls, refreshSnapshot }) => {
     const before = elements['resale-rows'].textContent;
     for (const view of ['resale', 'market']) {
@@ -964,6 +970,18 @@ test('both comparison panels work offline, filter independently and leave origin
         await elements['resale-drop'].trigger('input');
         assert.doesNotMatch(body.textContent, /After drop/);
       }
+      assert.match(body.textContent, /Test Shield.*Item · one per post/);
+      if (view === 'resale') assert.match(body.textContent, /4 posts/);
+      assert.match(elements[view + '-support-status'].textContent, /2 candidates.*Commodities 16.0h of 16h, Items 47.5h of 48h/);
+      const kind = elements[view + '-support-kind'];
+      for (const [value, name] of [['commodity', /Copper Ore/], ['item', /Test Shield/]]) {
+        kind.value = value;
+        await kind.trigger('input');
+        assert.equal(body.children.length, 1);
+        assert.match(body.textContent, name);
+      }
+      kind.value = 'all';
+      await kind.trigger('input');
       const mode = elements[view + '-support-mode'];
       mode.value = 'weak';
       await mode.trigger('input');

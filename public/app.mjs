@@ -1,4 +1,4 @@
-import { compareSupport, covered } from '../shared/price-support.mjs';
+import { compareSupport, covered, SUPPORT_RULES } from '../shared/price-support.mjs';
 import { splitCopper, compactNumber, unitPriceLabel } from './format.mjs';
 import { MARKET_ORIGIN, listingCount, sortRows } from '../shared/market.mjs';
 import { ALL_ITEMS_SCOPE, matchesItemQuery, pageRows } from '../shared/items.mjs';
@@ -319,7 +319,7 @@ function renderMissBars(candidates, filters, spread) {
 const supportLimits = { market: 25, resale: 25 };
 
 function supportRow(row, result, direct) {
-  const { evidence, ask, condition, plan, baseline, exit, trials } = result;
+  const { item, evidence, ask, condition, plan, baseline, exit, trials } = result;
   const tr = node('tr'), assessment = node('td'), details = node('details');
   const line = (cell, text) => cell.append(node('span', text, 'stock'));
   const quantity = value => value == null ? 'Unknown' : count.format(value);
@@ -327,7 +327,7 @@ function supportRow(row, result, direct) {
   details.append(node('summary', condition));
   const usual = evidence.usual;
   line(details, usual ? `Usual minimum ${plainMoney(usual.price)} over ${usual.days} days` : 'Usual price unavailable');
-  line(details, 'Estimated units at or above each price, before → after removing possible expirations. Hours count remaining activity.');
+  line(details, `Estimated units at or above each price, before → after removing possible ${item ? 'reposts' : 'expirations'}. Hours count remaining activity.`);
   for (const level of evidence.levels) {
     const trial = trials.find(t => t.level === level);
     line(details, `${plainMoney(level.price)} · ${quantity(level.raw)} → ${quantity(level.units)} · ${level.active}h` +
@@ -335,11 +335,11 @@ function supportRow(row, result, direct) {
   }
   assessment.append(details);
   line(assessment, `${plainMoney(ask.price)} · ${ask.active} active hours`);
-  if (ask.raw > 0 && !ask.units) line(assessment, 'All possible expirations');
+  if (ask.raw > 0 && !ask.units) line(assessment, 'All possible ' + (item ? 'reposts' : 'expirations'));
   const profit = node('td');
   profit.append(node('strong', plan ? gold(plan.score) : result.reason ?? 'Unknown', plan ? 'positive' : 'muted'));
   line(profit, 'Original ' + gold(baseline));
-  const buy = node('td', plan ? quantity(plan.units) + ' units' : '—');
+  const buy = node('td', plan ? quantity(plan.units) + (item ? plan.units === 1 ? ' post' : ' posts' : ' units') : '—');
   if (plan) line(buy, plainMoney(plan.cost));
   if (plan && !direct) line(buy, 'Trader profit ' + plainMoney(plan.traderProfit) + ' / unit');
   const target = node('td', exit ? plainMoney(exit.price) : '—');
@@ -348,7 +348,9 @@ function supportRow(row, result, direct) {
   const volume = node('td', plan ? quantity(result.volume) : '—');
   const nearby = node('td', quantity(evidence.nearby));
   if (result.light) line(nearby, 'High demand · light supply');
-  tr.append(itemCell(row), assessment, profit, buy, target, volume, nearby);
+  const name = itemCell(row);
+  if (item) line(name, 'Item · one per post');
+  tr.append(name, assessment, profit, buy, target, volume, nearby);
   if (!direct) {
     const route = node('td', plan ? 'List at ' + plainMoney(plan.listAt) : '—');
     if (plan) line(route, quantity(result.competing) + ' units at or below list');
@@ -362,26 +364,29 @@ function renderSupport(view, candidates, settings, filters) {
   if (!$(view + '-support').open) return;
   const control = suffix => $(view + '-support-' + suffix);
   const direct = view === 'resale', header = snapshot?.support;
-  const window = header?.[direct ? 'alliance' : 'horde'];
-  const mode = control('mode').value;
+  const faction = direct ? 'alliance' : 'horde';
+  const mode = control('mode').value, kind = control('kind').value;
   const matches = [];
   for (const row of candidates) {
     const result = compareSupport(row, view, header, settings);
-    if (!result) continue;
+    if (!result || (kind !== 'all' && result.item !== (kind === 'item'))) continue;
     // Keep failed comparisons visible if the original score clears the thresholds.
     if (filters && (filters.minScore || filters.minUnitProfit) &&
         !scoreMatches(row.score, filters) && !(result.plan && scoreMatches(result.plan, filters))) continue;
     if ((mode === 'positive' && !result.plan) || (mode === 'light' && !result.light) ||
         (mode === 'rise' && result.condition !== 'Supported increase') ||
-        (mode === 'weak' && (!covered(window) || result.ask.active >= 4))) continue;
+        (mode === 'weak' && !result.weak)) continue;
     matches.push({ row, result });
   }
   matches.sort((a, b) => (b.result.plan?.score ?? 0) - (a.result.plan?.score ?? 0) ||
     (b.result.baseline ?? 0) - (a.result.baseline ?? 0));
   const limit = supportLimits[view];
-  control('status').textContent = header?.version !== 1 || !window ? 'This snapshot has no price support data. Original rankings remain available.' :
-    `${matches.length} candidates · ${window.hours.toFixed(1)}h covered in the last ${header.window}h · ` +
-    (covered(window) ? 'Ranked by supported profit' : 'Need 12 covered hours, 12 observations and the latest interval');
+  const coverage = [['commodity', 'Commodities', header], ['item', 'Items', header?.items]]
+    .filter(([name, , windows]) => windows?.[faction] && (kind === 'all' || kind === name))
+    .map(([name, label, windows]) => `${label} ${windows[faction].hours.toFixed(1)}h of ${windows.window}h` +
+      (covered(windows[faction], SUPPORT_RULES[name]) ? '' : ` (needs ${SUPPORT_RULES[name].coverage}h and the latest hour)`));
+  control('status').textContent = header?.version !== 1 || !coverage.length ? 'This snapshot has no price support data. Original rankings remain available.' :
+    `${matches.length} candidates · Sales covered: ${coverage.join(', ')} · Ranked by supported profit`;
   control('table').hidden = !matches.length;
   control('rows').replaceChildren(...matches.slice(0, limit).map(({ row, result }) => supportRow(row, result, direct)));
   control('more').hidden = matches.length <= limit;
@@ -389,7 +394,8 @@ function renderSupport(view, candidates, settings, filters) {
 
 for (const view of ['market', 'resale']) {
   $(view + '-support').addEventListener('toggle', () => renderView(view));
-  $(view + '-support-mode').addEventListener('input', () => { supportLimits[view] = 25; renderView(view); });
+  for (const control of ['mode', 'kind'])
+    $(`${view}-support-${control}`).addEventListener('input', () => { supportLimits[view] = 25; renderView(view); });
   $(view + '-support-more').addEventListener('click', () => { supportLimits[view] += 25; renderView(view); });
 }
 

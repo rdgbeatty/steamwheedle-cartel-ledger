@@ -301,7 +301,12 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(retried.snapshot.support.version, 1);
   assert.equal(retried.snapshot.support.horde.hours, 1);
   assert.equal(retried.snapshot.support.alliance.fresh, true);
-  assert.equal(rowFor(spreadKey).support, undefined);
+  // The item has one version everywhere, so it gets its own evidence and coverage.
+  assert.equal(retried.snapshot.support.items.window, 48);
+  assert.equal(retried.snapshot.support.items.horde.hours, 1);
+  assert.equal(rowFor(spreadKey).support.item, true);
+  assert.deepEqual(rowFor(spreadKey).support.horde.levels[0], { price: 200, raw: 0, units: 0, active: 0 });
+  assert.equal(rowFor('1000003:').support.item, undefined);
   const comparison = rowFor('1000003:').support;
   assert.equal(comparison.alliance.nearby, 20);
   assert.deepEqual(comparison.horde.levels[0], { price: 200, raw: 0, units: 0, active: 0 });

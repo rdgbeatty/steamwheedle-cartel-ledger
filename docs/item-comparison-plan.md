@@ -1,6 +1,6 @@
 # Expanding the sales comparison beyond commodities · Dec 23, 2026
 
-**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1 and 2 below are implemented in [ADR 23](adr/23-sealed-days.md). The experimental [comparison](../README.md#comparing-prices-with-sales) covers commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
+**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1–4 below are done, in [ADR 23](adr/23-sealed-days.md) and [ADR 25](adr/25-item-comparison.md). Merged origins and suffix gear remain. When this plan was written the experimental [comparison](../README.md#comparing-prices-with-sales) covered commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
 
 **AI recommendation.** Add items in three groups, easiest first. Start recording random-suffix sales now, because that history cannot be rebuilt later.
 
@@ -59,3 +59,22 @@ The 29 item batches worth 1g or more need 1–15 units each. Recipes and craftin
 - **Do exits hold?** Use the [Dec 19 outcomes](trade-validation-review.md#did-the-exits-hold-up): repeat sales, volume reached and price held over the next eight hours. Use more items and dates than the sample above.
 - **Alliance demand for items**, to size Neutral → Alliance.
 - **Origin check.** Compare tooltips in game for a few items listed with different origins, including one piece of gear.
+
+## Replay results
+
+Replayed 2,094 single-version items on both routes every four hours from Dec 17 at 08 UTC through Dec 22 at 12 UTC (32 looks), at the default settings. Outcomes use estimated sales at or above the exit over the next eight hours, with possible reposts removed. **Covered** means those sales reached the batch size. **Filled** is the share of proposed profit whose units found a sale. The commodity rows use the shipped 16-hour rule at the same times, for commodities with a price gap.
+
+| Route and rule | Batches per look | Covered | Nothing sold | Repeat | Price held | Filled |
+|---|---:|---:|---:|---:|---:|---:|
+| Alliance → Neutral, **items**, 48h and 6 hours | 45.8 | 47% | 37% | 35% | 74% | 49% |
+| Alliance → Neutral, commodities | 43.9 | 40% | 22% | 58% | 40% | 43% |
+| Neutral → Alliance, **items**, 48h and 6 hours | 16.5 | 56% | 34% | 41% | 71% | 51% |
+| Neutral → Alliance, commodities | 26.0 | 64% | 14% | 64% | 42% | 55% |
+
+- **Removing possible reposts matters most.** With them included, the same item rule covered 22% of batches toward Neutral and 39% toward Alliance.
+- **48 hours beats 16.** At the same hourly bar, 16 hours found 7.4 batches per look toward Neutral instead of 45.8, and covered 35% of them. Going to 96 or 168 hours added batches but covered at most 4 points more of them.
+- **Items are worth less in total.** Proposed profit per look was 23.6g toward Neutral and 8.6g toward Alliance, against 59.2g and 19.4g for commodities.
+- **Crafting writs did worse**, covering 30% toward Neutral and 37% toward Alliance. They stay in the list.
+- **An Alliance exit at 1.5 times the usual price or more covered 23%** of 43 batches. The panel already labels these as increases.
+
+The looks overlap, so the same item repeats often: 204 items toward Neutral and 158 toward Alliance. The rule was chosen on this sample and has not been tested on later days. Single-version status and the commodity list come from Dec 23. Usual prices used the days downloaded, from Dec 11. Results describe the market and cannot show that a particular post would sell. Missed last-bucket sales remain unmeasured, so item sales are likely understated.

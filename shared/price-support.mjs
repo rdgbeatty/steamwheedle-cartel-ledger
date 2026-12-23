@@ -1,19 +1,26 @@
 import { allianceResaleTerms, resaleLevelMath } from './resale.mjs';
 import { BATCH_HOURS, tradeScore } from './trade-score.mjs';
 
-export function covered(window) {
-  return window?.fresh && window.observations >= 12 && window.hours >= 12;
+// Evidence window in source hours, the coverage it needs and the distinct hours with sales
+// that count as repeat demand. Items sell more slowly than commodities.
+// [Commodities](../docs/adr/21-supported-trade-comparison.md) · [Items](../docs/adr/25-item-comparison.md)
+export const SUPPORT_RULES = {
+  commodity: { window: 16, coverage: 12, active: 4 },
+  item: { window: 48, coverage: 36, active: 6 }
+};
+
+export function covered(window, { coverage } = SUPPORT_RULES.commodity) {
+  return Boolean(window?.fresh && window.observations >= coverage && window.hours >= coverage);
 }
 
-function condition(level, usual) {
-  const repeated = level.active >= 4;
+function condition(repeated, level, usual) {
   if (!usual || usual.days < 3) return repeated ? 'Repeat sales · short history' : 'Weak sales · short history';
   if (level.price >= 1.2 * usual.price) return repeated ? 'Supported increase' : 'Unsupported increase';
   return repeated ? 'Established' : 'Weak demand';
 }
 
-// Only the divisible commodity ladder is eligible. The caller checked whole-book
-// coverage with neutralResale. Candidate exits are at or below the current ask.
+// Commodity ladders divide and item listings are single units, so any batch size can be
+// bought. The caller checked whole-book coverage with neutralResale. Candidate exits are at or below the current ask.
 function directPlan(row, price, cap, settings) {
   const { target, lostPerUnit } = allianceResaleTerms(price, row.sellPrice, settings);
   if (lostPerUnit === null) return { status: 'deposit-unknown', score: null };
@@ -42,19 +49,21 @@ function transferPlan(row, price, cap, settings) {
 
 export function compareSupport(row, view, header, settings) {
   const direct = view === 'resale', faction = direct ? 'alliance' : 'horde';
-  const evidence = row.support?.[faction], window = header?.[faction];
-  if (header?.version !== 1 || row.variant || !evidence?.levels?.length ||
+  const item = Boolean(row.support?.item), rules = SUPPORT_RULES[item ? 'item' : 'commodity'];
+  const windows = item ? header?.items : header, evidence = row.support?.[faction], window = windows?.[faction];
+  if (header?.version !== 1 || !windows || row.variant || !evidence?.levels?.length ||
       (direct && row.resale?.status !== 'profitable')) return null;
   const ask = evidence.levels[0];
-  const result = { ask, evidence, baseline: direct ? row.resale.expectedProfit : row.score?.score,
-    condition: 'Insufficient coverage', plan: null, light: false, trials: [] };
-  if (!direct && covered(header.neutral) && Number.isFinite(evidence.neutralUnits))
-    result.neutralVolume = Math.floor(evidence.neutralUnits * BATCH_HOURS / header.neutral.hours);
-  if (!covered(window)) return result;
-  result.condition = condition(ask, evidence.usual);
+  const result = { item, ask, evidence, baseline: direct ? row.resale.expectedProfit : row.score?.score,
+    condition: 'Insufficient coverage', plan: null, light: false, weak: false, trials: [] };
+  if (!direct && covered(windows.neutral, rules) && Number.isFinite(evidence.neutralUnits))
+    result.neutralVolume = Math.floor(evidence.neutralUnits * BATCH_HOURS / windows.neutral.hours);
+  if (!covered(window, rules)) return result;
+  result.weak = ask.active < rules.active;
+  result.condition = condition(!result.weak, ask, evidence.usual);
   for (const level of evidence.levels) {
     const cap = Math.floor(BATCH_HOURS * level.units / window.hours);
-    if (level.active < 4 || !cap) continue;
+    if (level.active < rules.active || !cap) continue;
     const plan = direct ? directPlan(row, level.price, cap, settings) : transferPlan(row, level.price, cap, settings);
     if (plan.status === 'deposit-unknown') result.reason = 'Deposit unknown';
     result.trials.push({ level, cap, score: plan.score });

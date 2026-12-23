@@ -1,0 +1,5 @@
+# ADR 25 — Compare item prices with recent sales
+
+**Owner decision (Dec 23, 2026).** After reading the [expansion plan](../item-comparison-plan.md), the owner approved testing non-commodity items and adding them to the experimental comparison. The [sales classifier](../sales-estimation-rules.md) and the original rankings stay as they are.
+
+**AI decision.** Start with items that have a single version, because sales are recorded per base item. An ID with any suffixed or origin version in a current book or in the last 14 days of usual prices is left out. Items need sales at the exit in 6 distinct hours of the last 48, with 36 covered hours. Possible reposts are removed, starting with the dearest sales in each hour because the count is kept per item. In the [replay](../item-comparison-plan.md#replay-results) this kept about as much of the batch sellable as the shipped commodity rule does. Items carry their own label, a type filter and a warning, since they more often sell nothing within eight hours. Commodity rules are unchanged. Per-price repost counts exist from Dec 23. Test them before replacing the cautious rule.

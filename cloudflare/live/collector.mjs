@@ -1,4 +1,5 @@
-import { recentSales, priceEvidence, WINDOW } from './price-support.mjs';
+import { recentSales, priceEvidence } from './price-support.mjs';
+import { SUPPORT_RULES } from '../../shared/price-support.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -284,61 +285,69 @@ export class MarketCollector extends DurableObject {
     }
   }
 
-  // Limit the extra RPC payload to commodities with a profitable spread before stress.
+  // Limit the extra RPC payload to pairs with a profitable spread before stress. Items count
+  // only when every recent listing had the same version, since sales are recorded per base item.
   async supportInputs(houses, frames, commodities, hordeUsual) {
+    const allianceUsual = await this.usualPrices(Date.parse(houses.alliance.observedAt), houses.alliance.id);
+    const varied = new Set();
+    for (const usual of [allianceUsual, hordeUsual])
+      for (const key of usual?.prices.keys() ?? []) if (!key.endsWith(':')) varied.add(Number.parseInt(key, 10));
+    const kindOf = (faction, id) => commodities[faction].has(id) ? 'commodity'
+      : varied.has(id) || FACTIONS.some((name) => commodities[name].has(id)) ? null : 'item';
     const targets = { alliance: new Map(), horde: new Map() };
     for (let shard = 0; shard < SHARDS; shard++) {
-      const neutral = new Map(unpackBlock(frames.neutral[shard][0]).filter(([id, variant]) =>
-        !variant && commodities.neutral.has(id)).map(([id, , price]) => [id, price]));
-      const alliance = new Map();
+      const charts = Object.fromEntries(FACTIONS.map((faction) => [faction, unpackBlock(frames[faction][shard][0])]));
+      for (const chart of Object.values(charts)) for (const [id, variant] of chart) if (variant) varied.add(id);
+      const asks = Object.fromEntries(['alliance', 'neutral'].map((faction) => [faction, new Map(charts[faction]
+        .filter(([id, variant, min]) => !variant && min).map(([id, , min]) => [id, { min, kind: kindOf(faction, id) }]))]));
       for (const faction of ['alliance', 'horde']) {
-        const direct = faction === 'alliance';
-        const [chart, depth] = frames[faction][shard].map(unpackBlock);
-        for (const [i, [id, variant, min, units]] of chart.entries()) {
-          if (variant || !min || !commodities[faction].has(id)) continue;
-          if (direct) alliance.set(id, min);
-          const cost = (direct ? neutral : alliance).get(id);
-          if (!(cost > 0)) continue;
+        const direct = faction === 'alliance', depth = unpackBlock(frames[faction][shard][1]);
+        for (const [i, [id, variant, min, units]] of charts[faction].entries()) {
+          if (variant || !min) continue;
+          const kind = kindOf(faction, id), cost = asks[direct ? 'neutral' : 'alliance'].get(id);
+          if (!kind || cost?.kind !== kind) continue;
           const levels = depth[i][2];
           const ask = direct ? min : unitPercentile(levels, units);
-          if (cost >= ask * (direct ? 0.95 : ALLIANCE_BREAK_EVEN)) continue;
+          if (cost.min >= ask * (direct ? 0.95 : ALLIANCE_BREAK_EVEN)) continue;
           let nearby = 0;
           for (const [price, quantity] of levels) {
             if (price > min * 1.05) break;
             nearby += quantity;
           }
-          targets[faction].set(id, { ask, nearby });
+          targets[faction].set(id, { kind, ask, nearby });
         }
       }
     }
-    const data = {}, header = { version: 1, window: WINDOW };
+    const data = { commodity: {}, item: {} };
     for (const faction of FACTIONS) {
-      const { id, observedAt } = houses[faction];
-      const to = Math.floor(Date.parse(observedAt) / HOUR), from = to - WINDOW + 1;
-      const ids = [...targets[faction === 'neutral' ? 'horde' : faction].keys()];
-      const intervals = [];
-      for (let d = Math.floor(from / 24); d <= Math.floor(to / 24); d++) {
-        const day = this.env.BOOKS.getByName('forever-us-pvp/' + d);
-        if (ids.length) intervals.push(...await day.readSales(from, to, id, ids));
+      const { id, observedAt } = houses[faction], to = Math.floor(Date.parse(observedAt) / HOUR);
+      const windows = Object.entries(SUPPORT_RULES).map(([kind, { window }]) => ({ kind, window, from: to - window + 1, to, intervals: [],
+        ids: [...targets[faction === 'neutral' ? 'horde' : faction]].filter(([, target]) => target.kind === kind).map(([item]) => item) }));
+      for (let d = Math.floor(Math.min(...windows.map(({ from }) => from)) / 24); d <= Math.floor(to / 24); d++) {
+        const wanted = windows.filter(({ from, ids }) => ids.length && Math.floor(from / 24) <= d);
+        if (!wanted.length) continue;
+        const parts = await this.env.BOOKS.getByName('forever-us-pvp/' + d)
+          .readSupport(id, wanted.map(({ kind, from, to, ids }) => ({ kind, from, to, ids })));
+        parts.forEach((intervals, i) => wanted[i].intervals.push(...intervals));
       }
-      data[faction] = recentSales(intervals, to);
-      header[faction] = data[faction].coverage;
+      for (const { kind, window, intervals } of windows) data[kind][faction] = recentSales(intervals, to, window);
     }
-    const allianceUsual = await this.usualPrices(Date.parse(houses.alliance.observedAt), houses.alliance.id);
+    const header = (kind) => ({ window: SUPPORT_RULES[kind].window,
+      ...Object.fromEntries(FACTIONS.map((faction) => [faction, data[kind][faction].coverage])) });
     const rows = new Map();
     for (const faction of ['alliance', 'horde']) {
       const usual = faction === 'alliance' ? allianceUsual : hordeUsual;
-      for (const [id, { ask, nearby }] of targets[faction]) {
-        const evidence = priceEvidence(data[faction].items.get(id) ?? [], ask, usual?.prices.get(id + ':'), nearby);
+      for (const [id, { kind, ask, nearby }] of targets[faction]) {
+        const evidence = priceEvidence(data[kind][faction].items.get(id) ?? [], ask, usual?.prices.get(id + ':'), nearby);
         if (faction === 'horde') {
-          const activity = data.neutral.items.get(id) ?? [];
+          const activity = data[kind].neutral.items.get(id) ?? [];
           evidence.neutralUnits = activity.reduce((sum, level) => sum + level[3], 0);
         }
-        if (!rows.has(id)) rows.set(id, {});
+        if (!rows.has(id)) rows.set(id, kind === 'item' ? { item: true } : {});
         rows.get(id)[faction] = evidence;
       }
     }
-    return { header, rows };
+    return { header: { version: 1, ...header('commodity'), items: header('item') }, rows };
   }
 
   // Median of daily medians from the preceding 14 complete UTC days, cached by house.

@@ -30,6 +30,37 @@ test('only tagged commodity sales count, expiry-only hours and repeated levels i
     { price: 100, raw: 27, units: 3, active: 1 });
 });
 
+test('item sales come from the item feed and drop repost suspects from the dearest price down', () => {
+  const interval = { ambiguity: 1, v: 2, method: 'id', elapsed: [3600000, 3000000], items: [
+    [1, 1, 7, 0, [[100, 7, 0, 0, 0]], 0, [0, 0, 0, 0, 0]],
+    [2, 0, 6, 1, [[90, 1, 0, 0, 0], [100, 3, 1, 0, 0], [120, 2, 0, 0, 0]], 0, [0, 0, 0, 3, 0]]
+  ] };
+  assert.deepEqual(taggedInterval(9, interval, null, 'item'), { hour: 9, elapsed: 3600000, sales: [
+    [2, 120, 2, 0], [2, 100, 3, 2], [2, 90, 1, 1]] });
+  assert.deepEqual(taggedInterval(9, interval).sales, [[1, 100, 7, 7]]);
+  assert.equal(taggedInterval(9, { ...interval, elapsed: [0, 3600000] }, null, 'item'), null);
+  const day = Array.from({ length: 60 }, (_, hour) => taggedInterval(hour, interval, null, 'item'));
+  assert.equal(recentSales(day, 59, 48).coverage.observations, 48);
+});
+
+test('items need six active hours and their own 48-hour coverage', () => {
+  const items = { window: 48, alliance: { fresh: true, hours: 48, observations: 48 }, horde: { fresh: true, hours: 48, observations: 48 },
+    neutral: { fresh: true, hours: 48, observations: 48 } };
+  const itemRow = (hours) => { const row = fixture(sales(125, 2, hours)); row.support.item = true; return row; };
+  const weak = compareSupport(itemRow(5), 'resale', { ...header, items });
+  assert.equal(weak.weak, true);
+  assert.equal(weak.plan, null);
+  const steady = compareSupport(itemRow(6), 'resale', { ...header, items });
+  assert.equal(steady.item, true);
+  assert.equal(steady.condition, 'Supported increase');
+  assert.equal(steady.volume, 2); // 12 units over 48 hours, two per eight hours.
+  assert.equal(steady.plan.units, 2);
+  assert.equal(compareSupport(itemRow(6), 'market', { ...header, items }).neutralVolume, 0);
+  assert.equal(compareSupport(itemRow(6), 'resale', header), null);
+  for (const gap of [{ hours: 35 }, { observations: 35 }, { fresh: false }])
+    assert.equal(compareSupport(itemRow(6), 'resale', { ...header, items: { ...items, alliance: { ...items.alliance, ...gap } } }).condition, 'Insufficient coverage');
+});
+
 test('supported increases can exceed usual, without rewarding one large removal or persistent weak asks', () => {
   const result = compareSupport(fixture(sales(125, 10)), 'resale', header);
   assert.equal(result.condition, 'Supported increase');

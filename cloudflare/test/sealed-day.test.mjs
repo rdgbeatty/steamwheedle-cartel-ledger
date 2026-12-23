@@ -170,12 +170,12 @@ test('a sealed day answers every request exactly like the hourly day', { timeout
     })));
     return { responses, starts: await stub.classifierStarts(),
       totals: await Promise.all(HOUSES.map((house) => stub.salesTotals(house, first + 1, first + 20, archive.end, floors))),
-      support: await stub.readSales(first, first + 23, 110, ids.map(Number)) };
+      support: await stub.readSupport(110, ['commodity', 'item'].map((kind) => ({ kind, from: first, to: first + 23, ids: ids.map(Number) }))) };
   };
   const before = await answers();
   assert.ok(before.responses.every(([, status]) => status === 200));
   assert.ok(before.responses.some(([path, , , body]) => path.startsWith('/api/book') && JSON.parse(body).points[0]?.book[2].length > 1));
-  assert.ok(before.support.some(({ sales }) => sales.length));
+  assert.ok(before.support.every((intervals) => intervals.some(({ sales }) => sales.length)));
   assert.equal((await fetch(paths[0])).headers.get('cache-control'), 'no-store');
   const usual = sorted(await stub.usualPrices(110, day));
 
