@@ -12,7 +12,7 @@ Use **Refresh** to check for the latest published snapshot. Expand **Last collec
 
 All three tables have independent **category checkboxes**, with **All** and **None** shortcuts, inside an expandable Categories area. Select any combination; matching categories are combined with OR. Categories come from the full snapshot, not just profitable or currently searched rows, so filtering does not hide filter choices. Trade-goods subcategories such as cloth, leather, herbs and ores remain selectable alongside weapons, armor, consumables and other classes. New categories join an All selection automatically; explicit selections are preserved across snapshot updates.
 
-Each main table renders **100 rows per page**. Filters and sorting apply to the complete dataset before pagination, and changing them returns to page one. Browsing, searching, checking categories and changing pages use the loaded snapshot. [Hosted interface decision](docs/adr/07-hosted-market-app.md)
+Each main table renders **100 rows per page**. Filters and sorting apply to the complete dataset before pagination, and changing them returns to page one. Browsing, searching, checking categories and changing pages use the loaded data. The trade tables load first. The full item list, about 1 MB, downloads when you open the Data browser. [Hosted interface decision](docs/adr/07-hosted-market-app.md) · [Split download](docs/adr/24-split-snapshot.md)
 
 Click an item name in any market table to see its price history. Solid lines join adjacent observations, and dashed lines interpolate across missing prices. Scrub the timeline to inspect the recorded price, buyout stock and market coverage for an hour. [Price history decision](docs/adr/09-price-history-modal.md)
 
