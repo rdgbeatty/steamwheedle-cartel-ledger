@@ -21,6 +21,11 @@ export const ESTIMATE_VERSION = 2;
 // sold that may have expired (the first three summed).
 // [Sales estimation rules](../../docs/sales-estimation-rules.md#ambiguity-tags)
 export const AMBIGUITY_VERSION = 1;
+// Item detail, also additive. Each level gains repost-suspect units. Items sold with bonus
+// lists (random suffixes) gain an eighth field that splits the same units by bonus list:
+// [[bonusLists, [[unitAsk, sold, expired, relisted, repostSuspect], ...]], ...]. Context and
+// modifiers are ignored because they mark where an item came from.
+export const DETAIL_VERSION = 1;
 export const AMBIGUITY_TAGS = ['soldMaybeExpiredAtFloor', 'soldMaybeExpiredBelowFloor', 'soldMaybeExpiredNoFloor', 'repostSuspect', 'expiredMaybeSold'];
 const MAYBE_EXPIRED_AT_FLOOR = 0, MAYBE_EXPIRED_BELOW_FLOOR = 1, MAYBE_EXPIRED_NO_FLOOR = 2, REPOST_SUSPECT = 3, EXPIRED_MAYBE_SOLD = 4;
 const STATE_VERSION = 1;
@@ -116,15 +121,36 @@ export function classifyListings(previous, book, { house, times }) {
   };
   let anomalies = 0;
   const outcomes = ['sold', 'expired', 'relisted'];
+  const bonusKeys = new Map();
+  const bonusKey = (group) => {
+    let key = bonusKeys.get(group);
+    if (key === undefined) {
+      const variant = previous.groups[group][1];
+      const lists = variant ? JSON.parse(variant)[1] : [];
+      bonusKeys.set(group, key = lists.length ? JSON.stringify(lists) : '');
+    }
+    return key;
+  };
+  // The units of one listing's bonus list and price, or null for an item without one.
+  const bonusLevel = (item, i) => {
+    const key = bonusKey(previous.series[i]);
+    if (!key) return null;
+    if (!item.bonuses.has(key)) item.bonuses.set(key, new Map());
+    const levels = item.bonuses.get(key), price = previous.prices[i];
+    if (!levels.has(price)) levels.set(price, [0, 0, 0, 0]);
+    return levels.get(price);
+  };
   const record = (i, units, outcome) => {
     if (!units) return;
     const itemId = previous.groups[previous.series[i]][0];
     let item = items.get(itemId);
-    if (!item) items.set(itemId, item = { commodity: previous.flags[i] >> 3 & 1, sold: 0, expired: 0, relisted: 0, levels: new Map(), tags: [0, 0, 0, 0, 0] });
+    if (!item) items.set(itemId, item = { commodity: previous.flags[i] >> 3 & 1, sold: 0, expired: 0, relisted: 0, levels: new Map(), tags: [0, 0, 0, 0, 0], bonuses: new Map() });
     const price = previous.prices[i];
     let level = item.levels.get(price);
-    if (!level) item.levels.set(price, level = [0, 0, 0, 0]);
+    if (!level) item.levels.set(price, level = [0, 0, 0, 0, 0]);
     level[outcome] += units;
+    const bonus = bonusLevel(item, i);
+    if (bonus) bonus[outcome] += units;
     item[outcomes[outcome]] += units;
     return item;
   };
@@ -134,6 +160,11 @@ export function classifyListings(previous, book, { house, times }) {
     const item = items.get(previous.groups[previous.series[i]][0]);
     item.tags[which] += units;
     if (which <= MAYBE_EXPIRED_NO_FLOOR) item.levels.get(previous.prices[i])[3] += units;
+    if (which === REPOST_SUSPECT) {
+      item.levels.get(previous.prices[i])[4] += units;
+      const bonus = bonusLevel(item, i);
+      if (bonus) bonus[3] += units;
+    }
   };
   const SOLD = 0, EXPIRED = 1, RELISTED = 2;
   // Listings that vanished before they could expire, by current group: sold or relisted.
@@ -218,17 +249,27 @@ export function classifyListings(previous, book, { house, times }) {
     }
   }
 
+  const ascending = (levels) => [...levels].sort(([a], [b]) => a - b).map(([price, counts]) => [price, ...counts]);
   return {
-    v: ESTIMATE_VERSION, ambiguity: AMBIGUITY_VERSION, method: 'id', house, start: Math.min(...previous.times), end: Math.min(...times), elapsed,
-    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted, soldMaybeExpired], ...], relisted, tags]
-    items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, relisted, levels, tags }]) =>
-      [itemId, commodity, sold, expired, [...levels].sort(([a], [b]) => a - b).map(([price, counts]) => [price, ...counts]), relisted, tags]),
+    v: ESTIMATE_VERSION, ambiguity: AMBIGUITY_VERSION, detail: DETAIL_VERSION, method: 'id', house, start: Math.min(...previous.times), end: Math.min(...times), elapsed,
+    // [itemId, commodity, sold, expired, [[unitAsk, sold, expired, relisted, soldMaybeExpired, repostSuspect], ...], relisted, tags, bonuses?]
+    items: [...items].sort(([a], [b]) => a - b).map(([itemId, { commodity, sold, expired, relisted, levels, tags, bonuses }]) =>
+      [itemId, commodity, sold, expired, ascending(levels), relisted, tags,
+        ...(bonuses.size ? [[...bonuses].sort(([a], [b]) => a < b ? -1 : 1).map(([key, split]) => [JSON.parse(key), ascending(split)])] : [])]),
     buckets, anomalies
   };
 }
 
 export function encodeEstimate(estimate) {
   return deflateSync(JSON.stringify(estimate));
+}
+
+// House totals for one interval, kept with a sealed day so they need no item rows.
+export function estimateSummary({ v, items }) {
+  const sum = (field) => items.reduce((total, row) => total + (row[field] ?? 0), 0);
+  return { items: items.length, sold: sum(2), expired: sum(3), relisted: v < 2 ? null : sum(5),
+    ...(items.some((row) => Array.isArray(row[6]))
+      ? { tags: AMBIGUITY_TAGS.map((_, n) => items.reduce((total, row) => total + (row[6]?.[n] ?? 0), 0)) } : {}) };
 }
 
 export function decodeEstimate(data) {

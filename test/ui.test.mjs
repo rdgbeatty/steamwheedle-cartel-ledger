@@ -590,6 +590,27 @@ test('unnamed item explanation preserves prices, IDs and equipment variant detai
   });
 });
 
+test('history requests keep finished days in fixed ranges without gaps or overlap', async () => {
+  const { historyChunks } = await import('../public/market-history.mjs');
+  const DAY = 24, RETENTION = 90 * DAY;
+  for (const days of [1, 7, 30, 90]) for (const now of [500_000, 500_016, 500_039, 500_400, 503_279]) {
+    const from = now - days * DAY + 1, chunks = historyChunks(from, now);
+    assert.equal(chunks[0].to, now);
+    assert.equal(chunks.at(-1).from, from);
+    for (const [index, { from: start, to: end, query }] of chunks.entries()) {
+      if (index) assert.equal(end, chunks[index - 1].from - 1);
+      assert.ok(query.from > now - RETENTION && query.to - query.from < 30 * DAY && query.to === end);
+      assert.ok(query.from <= start || query.from - start < DAY); // Only a partly expired first day is skipped.
+      if (index) assert.deepEqual([query.from % DAY, query.to % DAY], [0, DAY - 1]);
+    }
+    assert.ok(chunks.length <= 5);
+    // An hour later on the same day, every finished range is requested under the same address.
+    if (now % DAY === DAY - 1) continue;
+    assert.deepEqual(historyChunks(from + 1, now + 1).slice(1).map(({ query }) => query).filter(({ from: start }) => start !== chunks.at(-1).query.from),
+      chunks.slice(1).map(({ query }) => query).filter(({ from: start }) => start !== chunks.at(-1).query.from));
+  }
+});
+
 test('opening a hosted item requests its variant on demand and preserves available ranges through a retry', async () => {
   const initialSnapshot = marketSnapshotFixture();
   const row = initialSnapshot.rows[0];
@@ -600,7 +621,7 @@ test('opening a hosted item requests its variant on demand and preserves availab
     const to = Number(new URL(path).searchParams.get('to'));
     attempts++;
     return {
-      ok: attempts !== 3,
+      ok: attempts !== 2,
       json: async () => ({ points: [
         { house: 110, hour: to - 2, price: null, stock: 0 },
         { house: 110, hour: to, price: 240, stock: 40 }
@@ -628,12 +649,13 @@ test('opening a hosted item requests its variant on demand and preserves availab
 
     elements['history-range'].value = '30';
     await elements['history-range'].trigger('change');
-    assert.equal(attempts, 6);
+    const requests = attempts - 1;
+    assert.ok(requests === 2 || requests === 3); // The live days, then one or two fixed ranges.
     assert.match(elements['history-status'].textContent, /couldn’t load/);
     assert.equal(elements['history-chart'].hidden, false);
     assert.equal(elements['history-retry'].hidden, false);
     await elements['history-retry'].trigger('click');
-    assert.equal(attempts, 7);
+    assert.equal(attempts, requests + 2);
     assert.equal(elements['history-retry'].hidden, true);
     assert.equal(calls.filter(({ path }) => path === MARKET_ORIGIN + '/api/snapshot').length, 1);
 

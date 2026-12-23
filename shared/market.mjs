@@ -1,5 +1,8 @@
 export const MARKET_ORIGIN = 'https://gathering-ledger.gathering-ledger.workers.dev';
 export const HISTORY_BATCH_HOURS = 7 * 24;
+// Longest price history request. Longer views join fixed UTC ranges that browsers can cache.
+export const HISTORY_CHUNK_HOURS = 30 * 24;
+export const MAX_SALES_ITEMS = 100;
 export const MAX_COMMODITY_ITEMS = 4_000;
 
 // Community-correlated mapping; the ruleset segment alone does not filter auction books.

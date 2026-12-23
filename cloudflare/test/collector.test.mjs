@@ -307,8 +307,8 @@ test('Workers replay streams books, commits history and preserves the last good 
   // A partial fill sells 5. The dearer SHORT listing could have expired, but no cheaper
   // listing stayed whole, so the fill-order rule counts it as sold.
   assert.deepEqual((await sales.json()).intervals, [{
-    hour: salesHour, house: 113, method: 'id', version: 2, superseded: false, start: source - HOUR, end: source, elapsed: [HOUR, HOUR],
-    item: { commodity: true, sold: 15, expired: 0, relisted: 0, levels: [[90, 5, 0, 0, 0], [120, 10, 0, 0, 10]],
+    hour: salesHour, house: 113, method: 'id', version: 2, superseded: false, start: source - HOUR, end: source, elapsed: [HOUR, HOUR], detail: 1,
+    item: { commodity: true, sold: 15, expired: 0, relisted: 0, levels: [[90, 5, 0, 0, 0, 0], [120, 10, 0, 0, 10, 0]],
       // The partly bought listing cannot hold the floor, so the dearer removal is sold but may have expired, with no floor.
       ambiguous: { soldMaybeExpiredAtFloor: 0, soldMaybeExpiredBelowFloor: 0, soldMaybeExpiredNoFloor: 10, repostSuspect: 0, expiredMaybeSold: 0 } }
   }]);
@@ -317,6 +317,12 @@ test('Workers replay streams books, commits history and preserves the last good 
     [[110, 15, 0, 0], [113, 15, 0, 0], [116, 15, 0, 0]]);
   assert.equal(summary.intervals[0].buckets.missing[1][1], 1);
   assert.equal((await fetch('/api/sales?from=0&to=1')).status, 400);
+  const several = await (await fetch(`/api/sales?items=${commodity},${spreadItem}&house=113&from=${salesHour}&to=${salesHour}`)).json();
+  assert.equal(several.item, null);
+  assert.equal(several.intervals[0].items[commodity].sold, 15);
+  assert.equal(several.intervals[0].items[spreadItem], null);
+  for (const bad of ['items=1,x', 'items=', 'item=1&items=2', 'items=' + Array.from({ length: 101 }, (_, i) => i + 1)])
+    assert.equal((await fetch(`/api/sales?${bad}&from=${salesHour}&to=${salesHour}`)).status, 400);
 
   // The temporary archive backfill fills only hours before the classifier's first interval.
   const backfill = (from, to) => fetch(`/api/collector/backfill?from=${from}&to=${to}`,

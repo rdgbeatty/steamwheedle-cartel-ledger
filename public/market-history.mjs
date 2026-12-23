@@ -1,8 +1,8 @@
-import { HISTORY_BATCH_HOURS, US_PVP } from '../shared/market.mjs';
+import { HISTORY_CHUNK_HOURS, US_PVP } from '../shared/market.mjs';
 import { compactPriceLabel, unitPriceLabel } from './format.mjs';
 import { closeOnBackdropClick } from './dialog.mjs';
 import { bookDepthDialog } from './book-depth.mjs';
-import { bookCutoff, createBookDayCache } from './book-days.mjs';
+import { bookCutoff, createBookDayCache, DAY_HOURS, firstHour } from './book-days.mjs';
 import { cycleFinder } from './cycle-finder.mjs';
 
 const HOUR_MS = 3_600_000;
@@ -110,10 +110,18 @@ function drawChart(canvas, { from, to, series, selectedHour, focusCeiling }) {
   return { left, right };
 }
 
-function historyChunks(from, to) {
-  const chunks = [];
-  for (let end = to; end >= from; end -= HISTORY_BATCH_HOURS) {
-    chunks.push({ from: Math.max(from, end - HISTORY_BATCH_HOURS + 1), to: end, state: 'loading', points: [] });
+// Yesterday and today can still change, so they load as one live request. Older days use fixed
+// UTC ranges, whose responses the browser can keep. query may start before the view does.
+export function historyChunks(from, to) {
+  const live = Math.max(from, firstHour(to) - DAY_HOURS);
+  const chunks = [{ from: live, to, query: { from: live, to }, state: 'loading', points: [] }];
+  if (live === from) return chunks;
+  // The server refuses hours past retention, and a day that starts there has expired.
+  let start = firstHour(from);
+  if (start < bookCutoff(to)) start += DAY_HOURS;
+  for (let end = live - 1; end >= start; end = chunks.at(-1).query.from - 1) {
+    const block = Math.max(start, Math.floor(end / HISTORY_CHUNK_HOURS) * HISTORY_CHUNK_HOURS);
+    chunks.push({ from: block === start ? from : block, to: end, query: { from: block, to: end }, state: 'loading', points: [] });
   }
   return chunks;
 }
@@ -218,9 +226,9 @@ export function historyDialog(origin) {
     const request = run;
     for (const chunk of chunks) chunk.state = 'loading';
     render();
-    for (const chunk of chunks) {
-      if (request !== run || request.controller.signal.aborted) return;
-      const query = new URLSearchParams({ item: opening.row.id, variant: opening.row.variant || '', from: chunk.from, to: chunk.to });
+    const { id: item, variant } = opening.row;
+    await Promise.all(chunks.map(async (chunk) => {
+      const query = new URLSearchParams({ item, variant: variant || '', ...chunk.query });
       try {
         const response = await fetch(origin + '/api/history?' + query, { signal: request.controller.signal });
         if (!response.ok) throw new Error('History unavailable');
@@ -234,7 +242,7 @@ export function historyDialog(origin) {
       }
       if (request !== run || request.controller.signal.aborted) return;
       render();
-    }
+    }));
   }
 
   function selectRange() {

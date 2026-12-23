@@ -106,7 +106,8 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 - Test showing batch size as a share of eight-hour demand and recalculating profit for a smaller batch. [Dec 19 findings and priorities](docs/trade-validation-review.md)
 - Build [neutral route activity](docs/neutral-route-activity.md) using favorable offers and their outcomes. Keep quiet routes eligible.
 - Expand the experimental sales comparison to non-commodity items: fixed items first, then merged origins, then random-suffix gear. [Plan, findings and data to analyze](docs/item-comparison-plan.md)
-- Reduce historical sales read CPU by filtering items inside the day object before repeating the comparison on a wider sample. This comes first for the item expansion. Retry the [Forever AH check](docs/trade-validation-review.md#outside-comparison) when available.
+- Regroup the archive from before Dec 23, 2026 by item, several days at a time. [Decision](docs/adr/23-sealed-days.md)
+- Repeat the trade comparison on a wider sample, and retry the [Forever AH check](docs/trade-validation-review.md#outside-comparison) when available.
 - Check which removal classifications are affected by [returning auctions](docs/trade-validation-review.md#collector-and-returning-auctions) within the existing 24-hour limit.
 - Investigate Cloudflare backups and rehearse a restore of market books and their expiring keys while preserving the retention policy.
 

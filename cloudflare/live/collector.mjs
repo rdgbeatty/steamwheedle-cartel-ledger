@@ -23,6 +23,9 @@ const HOUR = 3_600_000, DAY = 24 * HOUR, RETENTION = 30 * DAY;
 const POLL_INTERVAL = 5 * 60_000;
 const CATALOG_KEY = 'collector-catalog-v1';
 const SCHEDULE_KEY = 'scheduled-collection';
+// A finished UTC day waits this long for late source updates before it is regrouped by item.
+const SEAL_DELAY = 3 * HOUR;
+const SEAL_TIME = 2 * 60_000;
 export const MAX_SNAPSHOT = 8 * 1024 * 1024;
 export const LATEST_SNAPSHOT_KEY = 'latest';
 
@@ -205,6 +208,20 @@ export class MarketCollector extends DurableObject {
       returns[house] = await trackReturns(this.env.EXPIRY, house, book, batch).catch(() => ({ status: 'failed' }));
     }
     return 'estimated';
+  }
+
+  // Regroups one finished UTC day by item. A sealed day accepts no writes and cannot feed a
+  // snapshot, so every house must already have a source from a later day.
+  async sealDay(day) {
+    const checks = await this.env.CONTROL.getByName('live').status();
+    const houses = Object.values(US_PVP.houses);
+    if ((day + 1) * DAY + SEAL_DELAY > Date.now() ||
+        !houses.every((house) => checks.some((check) => check.house === house && check.source >= (day + 1) * DAY)))
+      return { status: 'live' };
+    const stub = this.env.BOOKS.getByName('forever-us-pvp/' + day), started = Date.now();
+    let result;
+    do result = await stub.sealStep(); while (result.status === 'building' && Date.now() - started < SEAL_TIME);
+    return { ...result, day, ms: Date.now() - started };
   }
 
   // TEMPORARY: retire with shared/archive-sales.mjs on 2027-03-10. Reads archived books

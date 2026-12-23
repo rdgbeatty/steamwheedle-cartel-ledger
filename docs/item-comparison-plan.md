@@ -1,6 +1,6 @@
 # Expanding the sales comparison beyond commodities · Dec 23, 2026
 
-**Status: PLAN. No code has changed.** The experimental [comparison](../README.md#comparing-prices-with-sales) covers commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
+**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1 and 2 below are implemented in [ADR 23](adr/23-sealed-days.md). The experimental [comparison](../README.md#comparing-prices-with-sales) covers commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
 
 **AI recommendation.** Add items in three groups, easiest first. Start recording random-suffix sales now, because that history cannot be rebuilt later.
 

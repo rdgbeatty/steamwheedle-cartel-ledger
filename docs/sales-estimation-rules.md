@@ -31,6 +31,15 @@ Since Dec. 11, 2026, each ID interval also records units that passed through a b
 
 [Check-back plan](sales-estimate-checkback.md). Partial fills are never tagged. A cancellation with no repost cannot be detected. The archive estimator has no tags: every archive sale is inferred.
 
+## Item detail
+
+Since Dec 23, 2026, each ID interval carries `detail: 1` and records two more breakdowns. They describe the same units and leave every count above unchanged.
+
+- **Repost suspects by price.** Each price level adds a sixth number, the `repostSuspect` units at that price. Earlier intervals have only the item total.
+- **Sales by bonus list.** Items sold with bonus lists, such as random suffixes, add an eighth field: `[[bonusLists, [[unitAsk, sold, expired, relisted, repostSuspect], ...]], ...]`. `/api/sales` reports it as `bonuses`. Context and modifiers are ignored, because they mark where an item came from. Units without a bonus list appear only in the item's own levels. The relist rule still compares exact variants.
+
+Earlier intervals cannot be split by suffix, because their estimates kept only the base item.
+
 ## Records
 
 - **Estimate versions.** Version 1 ID intervals, from Dec. 10–11, 2026, predate the relist rule and overcount sales. Readers must treat them as superseded. The archive backfill may cover their hours.
