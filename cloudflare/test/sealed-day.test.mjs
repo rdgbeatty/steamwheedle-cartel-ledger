@@ -94,6 +94,7 @@ test('a sealed day answers every request exactly like the hourly day', { timeout
       export * from './worker.mjs';
       export default { async fetch(request, env) {
         const url = new URL(request.url);
+        if (url.pathname === '/test/seal-next') return Response.json(await env.COLLECTOR.getByName('forever-us-pvp').sealNext());
         if (url.pathname !== '/test/day') return worker.fetch(request, env);
         const { day, method, args } = await request.json();
         const value = await env.BOOKS.getByName('forever-us-pvp/' + day)[method](...args.map((arg) => arg?.base64 ? Uint8Array.fromBase64(arg.base64) : arg));
@@ -116,13 +117,14 @@ test('a sealed day answers every request exactly like the hourly day', { timeout
   const collector = (path, body) => fetch('/api/collector/' + path, { method: 'POST', body, headers: { authorization: 'Bearer ' + token } });
 
   const today = Math.floor(Date.now() / DAY), day = today - 5, first = day * 24;
-  const stub = new Proxy({}, { get: (_, method) => async (...args) => {
+  const dayStub = (day) => new Proxy({}, { get: (_, method) => async (...args) => {
     const body = JSON.stringify({ day, method, args: args.map((arg) => arg instanceof Uint8Array ? { base64: Buffer.from(arg).toString('base64') } : arg) });
     const response = await fetch('/test/day', { method: 'POST', body });
     assert.equal(response.status, 200, method);
     const value = await response.json();
     return value?.base64 ? Buffer.from(value.base64, 'base64') : value;
   } });
+  const stub = dayStub(day);
   const next = random(5), feeds = new Map(HOUSES.map((house) => [house, market(next, house)]));
   const states = new Map(), items = new Set(), variants = new Set();
   const store = async (hour, house) => {
@@ -216,4 +218,18 @@ test('a sealed day answers every request exactly like the hourly day', { timeout
   assert.equal((await stub.writePublication({ house: 110, source, version: 'a'.repeat(64), checked: source }, frame)).reused, true);
   assert.deepEqual(await stub.writeSales({ house: 110, method: 'archive', start: source - HOUR, end: source, version: 2 }, encodeEstimate(archive)), { stored: false, sealed: true });
   assert.deepEqual(await answers(), complete);
+
+  // Quiet slots regroup the newest remaining day first, up to eight a day.
+  const older = Array.from({ length: 9 }, (_, i) => day - 10 - i);
+  for (const other of older) {
+    const at = other * DAY + 60_000, book = feeds.get(110)().encode();
+    await dayStub(other).writePublication({ house: 110, source: at, version: createHash('sha256').update(book).digest('hex'), checked: at }, book);
+  }
+  const order = [];
+  for (let slot = 0; slot < 40; slot++) {
+    const next = await (await fetch('/test/seal-next', { method: 'POST' })).json();
+    if (next?.status === 'sealed') order.push(next.day);
+  }
+  assert.deepEqual(order, [day, ...older.slice(0, 7)]);
+  assert.equal(await (await fetch('/test/seal-next', { method: 'POST' })).json(), null);
 });

@@ -26,6 +26,9 @@ const SCHEDULE_KEY = 'scheduled-collection';
 // A finished UTC day waits this long for late source updates before it is regrouped by item.
 const SEAL_DELAY = 3 * HOUR;
 const SEAL_TIME = 2 * 60_000;
+// Bounds the daily SQLite writes while older days are converted. Normal operation needs one.
+const SEALS_PER_DAY = 8;
+const SEALED_DAYS_KEY = 'sealed-days';
 export const MAX_SNAPSHOT = 8 * 1024 * 1024;
 export const LATEST_SNAPSHOT_KEY = 'latest';
 
@@ -47,7 +50,10 @@ export class MarketCollector extends DurableObject {
       await this.ctx.storage.put(SCHEDULE_KEY, { slot });
       const result = await this.collect({ force, revalidate: true });
       if (result.retryAt) await this.ctx.storage.put(SCHEDULE_KEY, { slot, retryAt: result.retryAt });
-      return result;
+      if (result.status !== 'unchanged') return result;
+      // A quiet slot has time to regroup one finished day. A failure leaves its hourly records in use.
+      const sealed = await this.sealNext().catch(() => ({ status: 'failed' }));
+      return { ...result, ...(sealed ? { sealed } : {}) };
     } finally {
       this.running = false;
     }
@@ -222,6 +228,26 @@ export class MarketCollector extends DurableObject {
     let result;
     do result = await stub.sealStep(); while (result.status === 'building' && Date.now() - started < SEAL_TIME);
     return { ...result, day, ms: Date.now() - started };
+  }
+
+  // The newest finished day that still needs regrouping, or null when none is ready.
+  async sealNext() {
+    const today = Math.floor(Date.now() / DAY), oldest = today - 89;
+    const stored = await this.ctx.storage.get(SEALED_DAYS_KEY);
+    const settled = (stored?.settled ?? []).filter((day) => day >= oldest);
+    const attempts = stored?.today === today ? stored.attempts : 0;
+    if (attempts >= SEALS_PER_DAY) return null;
+    for (let day = today - 1; day >= oldest; day--) {
+      if (settled.includes(day)) continue;
+      // Count the attempt first, so an interrupted one cannot repeat without limit.
+      await this.ctx.storage.put(SEALED_DAYS_KEY, { settled, today, attempts: attempts + 1 });
+      const result = await this.sealDay(day);
+      if (['sealed', 'empty', 'expiring', 'mismatch'].includes(result.status)) settled.push(day);
+      const worked = !['live', 'empty'].includes(result.status);
+      await this.ctx.storage.put(SEALED_DAYS_KEY, { settled, today, attempts: attempts + (worked ? 1 : 0) });
+      if (result.status !== 'live') return result;
+    }
+    return null;
   }
 
   // TEMPORARY: retire with shared/archive-sales.mjs on 2027-03-10. Reads archived books
