@@ -105,7 +105,8 @@ Run `npm run inspect:neutral` with `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SEC
 - **2027-03-10:** Retire the temporary archive sales estimator: delete `shared/archive-sales.mjs`, the collector's `backfillSales` and `/api/collector/backfill`, and the **archive** method badge. The auction-ID classifier started on 2026-12-10. [Archive estimator](docs/alliance-neutral-score-spec.md#archive-estimator-temporary)
 - Test showing batch size as a share of eight-hour demand and recalculating profit for a smaller batch. [Dec 19 findings and priorities](docs/trade-validation-review.md)
 - Build [neutral route activity](docs/neutral-route-activity.md) using favorable offers and their outcomes. Keep quiet routes eligible.
-- Reduce historical sales read CPU before repeating the comparison on a wider sample. Retry the [Forever AH check](docs/trade-validation-review.md#outside-comparison) when available.
+- Expand the experimental sales comparison to non-commodity items: fixed items first, then merged origins, then random-suffix gear. [Plan, findings and data to analyze](docs/item-comparison-plan.md)
+- Reduce historical sales read CPU by filtering items inside the day object before repeating the comparison on a wider sample. This comes first for the item expansion. Retry the [Forever AH check](docs/trade-validation-review.md#outside-comparison) when available.
 - Check which removal classifications are affected by [returning auctions](docs/trade-validation-review.md#collector-and-returning-auctions) within the existing 24-hour limit.
 - Investigate Cloudflare backups and rehearse a restore of market books and their expiring keys while preserving the retention policy.
 

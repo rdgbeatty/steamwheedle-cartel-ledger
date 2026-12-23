@@ -1,0 +1,61 @@
+# Expanding the sales comparison beyond commodities · Dec 23, 2026
+
+**Status: PLAN. No code has changed.** The experimental [comparison](../README.md#comparing-prices-with-sales) covers commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
+
+**AI recommendation.** Add items in three groups, easiest first. Start recording random-suffix sales now, because that history cannot be rebuilt later.
+
+| Group | Item IDs with Horde sales data | At least 112 sold/week | What is missing |
+|---|---:|---:|---|
+| **Fixed items**: one version only, such as crafted gear, bags, scrolls and many recipes | 1,931 | 686 | Cancellation tags by price, a longer evidence window |
+| **Same item, different origin**: IDs whose versions differ only by context or modifier 28 | 2,324 | 749 | The above, plus an in-game check that the versions are identical |
+| **Random-suffix gear**: versions differ by bonus list | 1,617 | 1,152 | Sales recorded per suffix. Today all suffixes share one total |
+
+## Earlier to-dos
+
+| To-do | State on Dec 23 |
+|---|---|
+| Check collector health, replay both rankings, review tagged sales, repeat the seven-day estimates | **Done** in the [Dec 19 review](trade-validation-review.md) for a sample. No rules or defaults changed |
+| Show batch size as a share of demand and allow a smaller batch | Open |
+| [Neutral route activity](neutral-route-activity.md) | Open. Feasibility checked, needs owner choices on windows and thresholds |
+| Make historical sales reads cheaper, then replay more items | Open. **Blocks the item work.** Cause found below |
+| Find which sales were affected by returning auctions | Open, lower priority. The latest 69 hourly batches had 0 returns among 2,211,502 missing listings. The Dec 18 event has not repeated in that window |
+| Retry the Forever AH comparison | Open, not retried |
+
+## What the data shows
+
+Snapshot of Dec 23 at 16 UTC, plus hourly Horde sales for 14 non-commodity items over the preceding 72 hours. The sample was chosen from items with an Alliance → Horde spread, by weekly volume. 17 of its 48 reads failed, so most items have partial coverage.
+
+- **Every non-commodity listing is one unit.** Units equalled offers in all 74,971 house books. A batch of 12 means 12 separate posts, and the Horde trader buys them one at a time.
+- **Origin versions look like the same item.** The median asks of two origins of one item had a median ratio of 1.00 (1,430 pairs). Two suffixes of one item differed by 1.76 (752 pairs). Merging origins exposes 1,343 Alliance → Horde spreads that no single version shows, and removes 265 that only exist because the book was split. These are price gaps before any demand test.
+- **Cancellations matter more.** 39% of estimated sales in the sample were repost suspects, against 23% for the whole Horde house over 24 hours. Two crafting writs reached 75–79%. The comparison removes possible expirations, but items never carry that tag, so it would remove nothing. Repost suspects are recorded per item and not per price.
+- **Some sales are missed.** An item listing that disappears in its last time-left bucket counts as expired, even if it was bought. The sample had 5,029 expired against 2,888 sold.
+- **The 16-hour window is short for slower items.** An item selling about 106 a week had four active hours at any price in only 3 of 25 windows, and never at the ask.
+- **Repeat sales still look predictive.** With four or more active hours at the ask, 82 of 119 windows had repeat sales in the next eight hours. With zero or one, 8 of 36 did. Batch volume was reached in 45 of 119. The windows overlap heavily: the first group holds 7 items and 18 item-days.
+
+**Size of the opportunity, Alliance → Neutral.** This estimate applies the comparison's exit search to seven-day Horde sales at the default settings. It has no repeat-sales test, so treat it as a ceiling.
+
+| Group | Batches | Total | Batches of 1g or more | Total after removing 39% of sales |
+|---|---:|---:|---:|---:|
+| Fixed items | 139 | 69.5g | 19 | 35.4g |
+| Origins merged | 90 | 35.1g | 10 | 18.8g |
+| Commodities, same method | 142 | 144.5g | 33 | 92.6g |
+
+The 29 item batches worth 1g or more need 1–15 units each. Recipes and crafting writs lead the list. The live comparison showed 64 commodity batches and 146.8g in the same snapshot. Neutral → Alliance could not be sized because the snapshot has no Alliance sales for items.
+
+## Work, in order
+
+1. **Read sales cheaply.** All 17 failed reads were `/api/sales` exceeding the Worker's CPU limit, while the day objects behind it answered. The endpoint pulls every item's estimates across and then keeps one. Filter by item inside `BookDay`, as the collector already does, and accept a bounded list of items.
+2. **Record what items need.** Keep sold units per bonus list, and repost suspects per price. Both are additive and anonymous under the existing 90-day rule. Suffix history starts on the day this ships. Measure the added storage first.
+3. **Replay before showing anything.** Use the questions below on fixed items, both routes.
+4. **Add fixed items to the experimental section**, labelled separately from commodities. Exclude repost suspects from evidence and show the number of posts. Sum the longer window inside the day objects, since reading 168 Horde hours already takes 5–7 seconds per publication.
+5. **Merge origins** after the in-game check. Existing base-item sales history already covers them.
+6. **Add suffix gear** after at least seven days of per-suffix sales.
+
+## Data to analyze
+
+- **Window and threshold.** Compare 16 hours, 48 hours and 7 days, and different active-hour minimums, by weekly volume.
+- **Cancellations.** Repeat the replay with repost suspects included and excluded. Look at crafting writs separately.
+- **Missed sales.** Estimate how many last-bucket disappearances were purchases, for example from how often items vanish in earlier buckets.
+- **Do exits hold?** Use the [Dec 19 outcomes](trade-validation-review.md#did-the-exits-hold-up): repeat sales, volume reached and price held over the next eight hours. Use more items and dates than the sample above.
+- **Alliance demand for items**, to size Neutral → Alliance.
+- **Origin check.** Compare tooltips in game for a few items listed with different origins, including one piece of gear.
