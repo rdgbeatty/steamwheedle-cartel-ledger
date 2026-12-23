@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { HISTORY_BATCH_HOURS, HISTORY_CHUNK_HOURS, MAX_SALES_ITEMS } from '../../shared/market.mjs';
 import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.mjs';
+import { SNAPSHOT_VIEWS } from '../../shared/snapshot-views.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
 import { COMMODITY_BOOKS_PATH, commodityQuery, selectCommodities } from './commodity-books.mjs';
 import { AMBIGUITY_TAGS, decodeEstimate, ESTIMATE_VERSION, estimateSummary } from './sales-classifier.mjs';
@@ -789,44 +790,52 @@ export class LiveControl extends DurableObject {
     const query = new URL(request.url).searchParams;
     const startedAt = Number(query.get('startedAt'));
     const retainedAt = Number(query.get('retainedAt'));
-    const digest = query.get('digest');
+    const digest = query.get('digest'), view = query.get('view');
+    if (view !== null && !SNAPSHOT_VIEWS.includes(view)) return json({ error: 'Unknown snapshot view' }, 400);
     const size = Number(request.headers.get('content-length'));
     if (!Number.isSafeInteger(size) || size < 20 || size > MAX_SNAPSHOT)
       return json({ error: 'Invalid snapshot metadata' }, 400);
     const body = bytes(await request.arrayBuffer());
     if (body.byteLength !== size) return json({ error: 'Invalid compressed snapshot' }, 422);
     try {
-      return json(await this.publishSnapshot({ startedAt, retainedAt, digest }, body));
+      // Recovery uploads each view before the full snapshot.
+      return json(await this.publishSnapshot({ startedAt, retainedAt, digest }, view ? null : body, view ? { [view]: body } : {}));
     } catch (error) {
       if (error instanceof PublicationError) return json({ error: error.message }, error.status);
       throw error;
     }
   }
 
-  async publishSnapshot({ startedAt, retainedAt, digest }, body) {
+  // Views go first, so a full snapshot is never newer than the parts the page loads.
+  async publishSnapshot({ startedAt, retainedAt, digest }, body, views = {}) {
     const expires = Math.floor((retainedAt + 30 * DAY) / 1000);
     if (!Number.isSafeInteger(startedAt) || startedAt <= Date.now() - HOUR || startedAt > Date.now() + 60000 ||
         !Number.isSafeInteger(retainedAt) || retainedAt > Date.now() + 60000 ||
-        !(expires > Date.now() / 1000 + 60) || !/^[a-f0-9]{64}$/.test(digest) ||
-        body.byteLength < 20 || body.byteLength > MAX_SNAPSHOT)
+        !(expires > Date.now() / 1000 + 60) || !/^[a-f0-9]{64}$/.test(digest))
       throw new PublicationError('Invalid snapshot metadata', 400);
-    if (body[0] !== 0x1f || body[1] !== 0x8b)
-      throw new PublicationError('Invalid compressed snapshot', 422);
+    const parts = Object.entries(views).map(([view, data]) => [view, data, createHash('sha256').update(data).digest('hex')]);
+    if (body) parts.push([LATEST_SNAPSHOT_KEY, body, digest]);
+    for (const [, data] of parts) {
+      if (data.byteLength < 20 || data.byteLength > MAX_SNAPSHOT) throw new PublicationError('Invalid snapshot metadata', 400);
+      if (data[0] !== 0x1f || data[1] !== 0x8b) throw new PublicationError('Invalid compressed snapshot', 422);
+    }
     return this.ctx.blockConcurrencyWhile(async () => {
       const previous = await this.ctx.storage.get('latestSnapshotStartedAt');
       if (previous >= startedAt) return { reused: true };
-      await this.env.LATEST.put(LATEST_SNAPSHOT_KEY, body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength), {
-        expiration: expires,
-        metadata: { expires, etag: '"' + digest + '"' }
-      });
-      await this.ctx.storage.put('latestSnapshotStartedAt', startedAt);
+      for (const [key, data, hash] of parts) {
+        await this.env.LATEST.put(key, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), {
+          expiration: expires,
+          metadata: { expires, etag: '"' + hash + '"' }
+        });
+      }
+      if (body) await this.ctx.storage.put('latestSnapshotStartedAt', startedAt);
       return { published: true };
     });
   }
 }
 
-async function serveSnapshot(request, env) {
-  const { value, metadata } = await env.LATEST.getWithMetadata(LATEST_SNAPSHOT_KEY, { type: 'stream' });
+async function serveSnapshot(request, env, key) {
+  const { value, metadata } = await env.LATEST.getWithMetadata(key, { type: 'stream' });
   const remaining = (metadata?.expires ?? 0) - Math.ceil(Date.now() / 1000);
   const headers = new Headers({
     'access-control-allow-origin': PAGES_ORIGIN,
@@ -919,7 +928,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url),
       p = url.searchParams;
-    if (request.method === 'GET' && url.pathname === '/api/snapshot') return serveSnapshot(request, env);
+    const snapshotKey = { '/api/snapshot': LATEST_SNAPSHOT_KEY, '/api/trades': 'trades', '/api/market': 'market' }[url.pathname];
+    if (request.method === 'GET' && snapshotKey) return serveSnapshot(request, env, snapshotKey);
     if (url.pathname === COMMODITY_BOOKS_PATH) {
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: {
         ...commodityHeaders, 'access-control-allow-methods': 'GET', 'access-control-allow-headers': 'If-None-Match'

@@ -7,6 +7,7 @@ import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response } from 'miniflare';
 import { reduceHouse } from '../../src/market.mjs';
 import { ALL_ITEMS_SCOPE } from '../../shared/items.mjs';
+import { marketRows } from '../../shared/snapshot-views.mjs';
 
 const HOUR = 3600_000;
 const scope = { scope: ALL_ITEMS_SCOPE, items: [] };
@@ -179,6 +180,20 @@ test('Workers replay streams books, commits history and preserves the last good 
   })), scope, 116);
   const quotes = new Map(snapshot.rows.map(({ key, quotes }) => [key, quotes.neutral]));
   for (const quote of reference.quotes) assert.deepEqual(quotes.get(quote.itemId + ':' + quote.variant), quote);
+
+  // The page's two smaller views come from the same publication.
+  const trades = (await (await fetch('/api/trades')).json()).snapshot;
+  const tradeKeys = new Set(trades.rows.map(({ key }) => key));
+  assert.equal(trades.generatedAt, snapshot.generatedAt);
+  assert.deepEqual(trades.rows, snapshot.rows.filter(({ key }) => tradeKeys.has(key)));
+  assert.ok(tradeKeys.has(spreadKey) && trades.rows.length < snapshot.rows.length);
+  assert.deepEqual(trades.catalog.categories, [...new Set(snapshot.rows.map(({ category }) => category))].sort((a, b) => a.localeCompare(b)));
+  assert.deepEqual(trades.spreadPersistence.routes.market.counts[spreadKey], [1, 100, 200]);
+  const listed = await fetch('/api/market');
+  assert.equal(listed.headers.get('access-control-allow-origin'), 'https://rdgbeatty.github.io');
+  const { market } = await listed.json();
+  assert.equal(marketRows(market).length, snapshot.rows.length);
+  assert.equal((await fetch('/api/market', { headers: { 'if-none-match': listed.headers.get('etag') } })).status, 304);
 
   const hour = Math.floor(source / HOUR);
   const chart = await fetch('/api/history?item=2&from=' + hour + '&to=' + hour);

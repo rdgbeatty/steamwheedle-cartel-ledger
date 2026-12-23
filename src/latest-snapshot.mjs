@@ -4,6 +4,7 @@ import { FACTIONS, mergeRows } from './market.mjs';
 import { DAY } from './store.mjs';
 import { ALL_ITEMS_SCOPE } from '../shared/items.mjs';
 import { US_PVP } from '../shared/market.mjs';
+import { snapshotViews } from '../shared/snapshot-views.mjs';
 
 export async function readLatestSnapshot(origin) {
   const response = await fetch(origin + '/api/snapshot', {
@@ -68,9 +69,13 @@ export async function publishLatest(service, catalog, houses, previous, startedA
       generatedAt: catalog.generatedAt, retainedAt: catalog.retainedAt },
     rows, warnings
   };
-  const body = gzipSync(JSON.stringify({ snapshot }));
-  const digest = createHash('sha256').update(body).digest('hex');
-  const result = await service('snapshot', { startedAt, retainedAt, digest }, body);
-  if (!result.reused) console.log('Published latest snapshot with', rows.length, 'rows and', body.length, 'gzip bytes.');
+  const upload = (text, view) => {
+    const body = gzipSync(text), digest = createHash('sha256').update(body).digest('hex');
+    return service('snapshot', { startedAt, retainedAt, digest, ...view }, body);
+  };
+  // The page loads the two smaller views. The full snapshot goes last and completes the publication.
+  for (const [view, text] of Object.entries(snapshotViews(snapshot))) await upload(text, { view });
+  const result = await upload(JSON.stringify({ snapshot }));
+  if (!result.reused) console.log('Published latest snapshot with', rows.length, 'rows.');
   return !result.reused;
 }

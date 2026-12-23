@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { MARKET_ORIGIN } from '../shared/market.mjs';
+import { snapshotViews } from '../shared/snapshot-views.mjs';
 import { marketSnapshotFixture } from './market-snapshot-fixture.mjs';
 
 const artifact = await mkdtemp(join(tmpdir(), 'ledger-ui-'));
@@ -47,7 +48,7 @@ class Element {
 }
 
 let uiRun = 0;
-async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, session = new Map() } = {}, run) {
+async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, marketFixture, session = new Map() } = {}, run) {
   const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage'].map((key) => [key, globalThis[key]]));
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
@@ -81,9 +82,13 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFi
     calls.push({ path, options });
     if (historyFixture && new URL(path).pathname === '/api/history') return historyFixture(path, options);
     if (bookFixture && new URL(path).pathname === '/api/commodity-books') return bookFixture(path, options);
-    assert.equal(path, MARKET_ORIGIN + '/api/snapshot');
+    if (marketFixture && path === MARKET_ORIGIN + '/api/market') return marketFixture();
+    // Serve the same two views the collector publishes from a full snapshot.
+    if (path === MARKET_ORIGIN + '/api/market')
+      return { ok: true, headers: new Headers(), json: async () => JSON.parse(snapshotViews(liveSnapshot).market) };
+    assert.equal(path, MARKET_ORIGIN + '/api/trades');
     return snapshotFixture ? snapshotFixture() :
-      { ok: true, headers: new Headers(), json: async () => ({ snapshot: liveSnapshot }) };
+      { ok: true, headers: new Headers(), json: async () => JSON.parse(snapshotViews(liveSnapshot).trades) };
   };
   try {
     await import(`${entry}?smoke=${++uiRun}`);
@@ -112,7 +117,7 @@ test('hosted UI uses the snapshot and listed stock without local collection or s
     await elements['market-tab'].trigger();
     assert.match(elements['row-count'].textContent, /^1 trade$/);
     await elements['collect'].trigger();
-    assert.deepEqual(calls.map(({ path }) => path), Array(2).fill(MARKET_ORIGIN + '/api/snapshot'));
+    assert.deepEqual(calls.map(({ path }) => path), Array(2).fill(MARKET_ORIGIN + '/api/trades'));
     assert.ok(calls.every(({ options }) => !options?.method));
   });
 });
@@ -470,7 +475,8 @@ test('data browser has independent checkbox categories, raw stock, prices and no
   await withUI({ initialSnapshot: snapshot }, async ({ elements, browserButtons, chooseCategories, calls, refreshSnapshot }) => {
     const before = calls.length;
     await elements['browser-tab'].trigger();
-    assert.equal(calls.length, before);
+    // The full item list downloads once, when the Data browser first opens.
+    assert.deepEqual(calls.slice(before).map(({ path }) => path), [MARKET_ORIGIN + '/api/market']);
     assert.equal(elements['browser-view'].hidden, false);
     assert.equal(elements['browser-metrics'].hidden, false);
     assert.equal(elements['market-metrics'].hidden, true);
@@ -502,6 +508,7 @@ test('data browser has independent checkbox categories, raw stock, prices and no
     await elements['resale-tab'].trigger();
     assert.equal(elements['resale-rows'].children.length, 2); // Browser settings do not hide resale rows.
     await elements['browser-tab'].trigger();
+    assert.equal(calls.length, before + 1);
     assert.equal(elements['browser-rows'].children.length, 14);
     const legacy = structuredClone(snapshot); delete legacy.catalog.scope;
     await refreshSnapshot(legacy);
@@ -531,6 +538,7 @@ test('browser paginates after global sorting, resets on filters and keeps select
     assert.match(elements['browser-page'].textContent, /of 103.*Page 1 \/ 2/);
     await elements['browser-next'].trigger();
     const smaller = structuredClone(snapshot); smaller.rows = smaller.rows.slice(0, 10);
+    smaller.generatedAt = new Date(Date.parse(snapshot.generatedAt) + 60_000).toISOString();
     await refreshSnapshot(smaller);
     assert.equal(elements['browser-rows'].children.length, 5);
     assert.match(elements['browser-page'].textContent, /Page 1 \/ 1/);
@@ -539,6 +547,28 @@ test('browser paginates after global sorting, resets on filters and keeps select
     assert.equal(elements['browser-rows'].children.length, 0);
     await chooseCategories('browser', 'all');
     assert.equal(elements['browser-rows'].children.length, 5); // Category text is searchable.
+  });
+});
+
+test('a failed item list leaves the trade tables working and loads on Refresh', async () => {
+  const snapshot = marketSnapshotFixture();
+  let failing = true;
+  const marketFixture = () => failing ? Response.json({ error: 'The list is unavailable.' }, { status: 503 })
+    : new Response(snapshotViews(snapshot).market);
+  await withUI({ initialSnapshot: snapshot, marketFixture }, async ({ elements, calls }) => {
+    const resaleRows = elements['resale-rows'].children.length;
+    assert.ok(resaleRows > 0);
+    assert.equal(calls.length, 1);
+    await elements['browser-tab'].trigger();
+    assert.equal(elements['browser-rows'].children.length, 0);
+    assert.match(elements['browser-empty'].textContent, /couldn’t load.*The list is unavailable\. Use Refresh/);
+    await elements['resale-tab'].trigger();
+    assert.equal(elements['resale-rows'].children.length, resaleRows);
+    await elements['browser-tab'].trigger();
+    failing = false;
+    await elements['collect'].trigger();
+    assert.ok(elements['browser-rows'].children.length > 0);
+    assert.equal(elements['browser-empty'].hidden, true);
   });
 });
 
@@ -657,7 +687,7 @@ test('opening a hosted item requests its variant on demand and preserves availab
     await elements['history-retry'].trigger('click');
     assert.equal(attempts, requests + 2);
     assert.equal(elements['history-retry'].hidden, true);
-    assert.equal(calls.filter(({ path }) => path === MARKET_ORIGIN + '/api/snapshot').length, 1);
+    assert.equal(calls.filter(({ path }) => path === MARKET_ORIGIN + '/api/trades').length, 1);
 
     const dialog = elements['history-dialog'];
     dialog.getBoundingClientRect = () => ({ left: 100, right: 500, top: 100, bottom: 400 });

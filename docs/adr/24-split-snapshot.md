@@ -1,0 +1,5 @@
+# ADR 24 — Load the trade tables first
+
+**Owner decision (Dec 23, 2026).** Approve splitting the app download, so the trade tables load first and the full item list loads only when the Data browser opens. This is step 4 of the change approved in [ADR 23](23-sealed-days.md).
+
+**AI decision.** Each publication also writes two smaller views from the same rows. `trades` keeps the rows either trade table or the sales comparison can use at any slider setting. `market` holds every listed or catalogued item in a compact form without price levels. On the Dec 23 snapshot of 76,780 rows, the first download fell from 3.3 MB to 0.8 MB compressed, and from about 65 MB to 7 MB of JSON. The Data browser list is 1.0 MB. The counts of unpriced items and unknown deposits beside the resale table now cover only rows that could trade. Keep publishing the full snapshot, because spread counts, the recovery collector and the item probe read it. [Views](../../shared/snapshot-views.mjs) · [Operations](../../cloudflare/live/README.md#storage)

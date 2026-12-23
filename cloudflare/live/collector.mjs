@@ -2,13 +2,14 @@ import { recentSales, priceEvidence, WINDOW } from './price-support.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { gzipSync, inflateSync } from 'node:zlib';
 import { BlizzardClient } from '../../src/blizzard.mjs';
 import { BudgetError } from '../../src/request-budget.mjs';
 import { collectCatalog } from '../../src/catalog.mjs';
 import { FACTIONS, mergeRows } from '../../src/market.mjs';
 import { US_PVP } from '../../shared/market.mjs';
 import { withGameClientItems } from '../../shared/items.mjs';
+import { SnapshotViews } from '../../shared/snapshot-views.mjs';
 import GAME_CLIENT_ITEMS from '../../shared/game-client-items.json' with { type: 'json' };
 import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { ARCHIVE_METHOD, backfillArchiveSales } from '../../shared/archive-sales.mjs';
@@ -159,7 +160,7 @@ export class MarketCollector extends DurableObject {
       const supportRead = { ms: Date.now() - supportStarted, ok: !!support };
       const encode = (prefix, evidence) => encodeSnapshot(houses, frames, catalog, startedAt, prefix, saleRates, usual, evidence);
       // Drop optional evidence before sacrificing the existing persistence prefix.
-      const { body, rows, retainedAt } = await encode(persistence, support).catch(async error => {
+      const { body, views, rows, retainedAt } = await encode(persistence, support).catch(async error => {
         if (support) {
           supportRead.ok = false;
           try { return await encode(persistence, null); } catch (retry) { error = retry; }
@@ -168,9 +169,10 @@ export class MarketCollector extends DurableObject {
         throw error;
       });
       const digest = createHash('sha256').update(body).digest('hex');
-      const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body);
+      const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body, views);
       await this.ctx.storage.put('published', { catalog: catalogVersion, versions });
-      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length, requests: client.requests, sales, returns, salesRead, usualRead, supportRead };
+      return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length,
+        viewBytes: Object.fromEntries(Object.entries(views).map(([view, data]) => [view, data.length])), requests: client.requests, sales, returns, salesRead, usualRead, supportRead };
     } catch (error) {
       if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
       return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
@@ -519,8 +521,8 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
   const catalogBuckets = Array.from({ length: SHARDS }, () => []);
   for (const item of catalog.items) catalogBuckets[item.id % SHARDS].push(item);
 
-  const encoder = new TextEncoder();
-  let shard = 0, rows = 0, count = 0, unknownCount = 0;
+  const encoder = new TextEncoder(), views = new SnapshotViews();
+  let shard = 0, rows = 0, count = 0, unknownCount = 0, viewText;
   const source = new ReadableStream({
     start(controller) {
       controller.enqueue(encoder.encode(snapshotPrefix(persistence) + JSON.stringify(header).slice(1, -1) + ',"rows":['));
@@ -555,6 +557,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
         count += new Set(batch.map(({ id }) => id)).size;
         unknownCount += new Set(batch.filter((row) => row.metadataSource === 'auction').map(({ id }) => id)).size;
         if (batch.length) {
+          views.add(batch);
           controller.enqueue(encoder.encode((rows ? ',' : '') + JSON.stringify(batch).slice(1, -1)));
           rows += batch.length;
           return;
@@ -566,6 +569,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
       };
       const warnings = [...catalog.warnings];
       if (unknownCount) warnings.push(`${unknownCount} auctioned items have no Forever catalog record. Search them by item ID under Unknown.`);
+      viewText = views.finish({ ...header, catalog: info, warnings, spreadPersistence: persistence ?? undefined });
       controller.enqueue(encoder.encode('],"catalog":' + JSON.stringify(info) + ',"warnings":' + JSON.stringify(warnings) + '}}'));
       controller.close();
     }
@@ -578,5 +582,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
     if (bytes > MAX_SNAPSHOT) throw new SnapshotLimitError('Compressed snapshot exceeded the upload limit.');
     chunks.push(chunk);
   }
-  return { body: Buffer.concat(chunks, bytes), rows, retainedAt };
+  const packed = Object.fromEntries(Object.entries(viewText).map(([view, text]) => [view, gzipSync(text)]));
+  if (Object.values(packed).some((data) => data.length > MAX_SNAPSHOT)) throw new SnapshotLimitError('A compressed snapshot view exceeded the upload limit.');
+  return { body: Buffer.concat(chunks, bytes), views: packed, rows, retainedAt };
 }

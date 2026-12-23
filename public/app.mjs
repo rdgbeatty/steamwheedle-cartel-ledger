@@ -10,6 +10,7 @@ import { ALLIANCE_DEPOSIT_RATE, neutralResale, sortResaleRows } from '../shared/
 import { BATCH_HOURS, DEPOSIT_RATE, DEPOSIT_SOURCE, MAX_CUSHION_PIPS, MAX_MISSES, SCORE_DEFAULTS, SPIKE_RATIO, SPIKE_RULES, cushionLabel, scoreMatches,
   sortScoreRows, tradeScore, unitGain, unsizedCandidate, USUAL_PRICE_DAYS } from '../shared/trade-score.mjs';
 import { ARCHIVE_BADGE } from '../shared/archive-sales.mjs';
+import { marketRows } from '../shared/snapshot-views.mjs';
 import { currentSpread, spreadCoverage, spreadObservations } from '../shared/spread-persistence.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -21,13 +22,15 @@ const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFracti
 const formatMargin = (margin) => margin < 0.001 ? '<0.1%' : percent.format(margin);
 let snapshot = null, sort = { key: 'score', direction: -1 };
 let snapshotTag = null, lastSnapshotCheck = 0, refreshingSnapshot = false;
+// The full item list, downloaded only while the Data browser is in use.
+let market = null, loadingMarket = false, marketError = null;
 const SNAPSHOT_CHECK_INTERVAL = 5 * 60_000;
 let collectionForcedOpen = false, collectionUserOpen = false;
 let resaleSort = { key: 'expectedProfit', direction: -1 };
 let browserSort = { key: 'name', direction: 1 };
 const views = ['market', 'resale', 'browser'];
 const pages = { market: 1, resale: 1, browser: 1 };
-const emptyRows = [];
+const noCategories = [];
 const categoryFilters = Object.fromEntries(['market', 'resale', 'browser'].map((view) => {
   const prefix = view === 'market' ? '' : `${view}-`;
   return [view, new CategoryFilter($(`${prefix}category`), $(`${prefix}category-summary`), () => { pages[view] = 1; renderView(view); })];
@@ -58,6 +61,7 @@ function selectView(view, focus = false) {
   if ($('trade-dialog').open) $('trade-dialog').close();
   renderView(view);
   if (focus) $(`${view}-tab`).focus();
+  if (view === 'browser') return refreshMarket();
 }
 
 function age(value) {
@@ -150,7 +154,7 @@ function render() {
       $('house-times').append(stamp);
     }
   }
-  for (const filter of Object.values(categoryFilters)) filter.setRows(snapshot?.rows ?? emptyRows);
+  for (const view of ['market', 'resale']) categoryFilters[view].setCategories(snapshot?.catalog.categories ?? noCategories);
   renderView(activeView);
   updateCollectionStatus();
 }
@@ -578,10 +582,10 @@ function renderResale() {
 function renderBrowser() {
   const basis = $('browser-basis').value, query = $('browser-search').value;
   const listedOnly = $('browser-listed').checked;
-  const candidates = (snapshot?.rows ?? []).filter((row) => categoryFilters.browser.matches(row) && matchesItemQuery(row, query) &&
+  const candidates = (market?.rows ?? []).filter((row) => categoryFilters.browser.matches(row) && matchesItemQuery(row, query) &&
     (!listedOnly || factions.some((faction) => (row.quotes[faction]?.auctions ?? 0) > 0 || (row.quotes[faction]?.buyoutUnits ?? 0) > 0)));
   const rows = sortRows(candidates, browserSort, basis);
-  $('browser-count').textContent = snapshot ? `${count.format(rows.length)} ${listedOnly ? 'listed ' : ''}item variants` : '';
+  $('browser-count').textContent = market ? `${count.format(rows.length)} ${listedOnly ? 'listed ' : ''}item variants` : '';
   $('browser-scope-notice').hidden = !snapshot || snapshot.catalog.scope === ALL_ITEMS_SCOPE;
   $('browser-scope-notice').textContent = 'This snapshot contains the older material catalog.';
   $('browser-rows').replaceChildren(...paginate('browser', rows).map((row) => {
@@ -599,9 +603,11 @@ function renderBrowser() {
     return tr;
   }));
   $('browser-empty').hidden = rows.length > 0;
-  $('browser-empty').replaceChildren(node('h3', snapshot ? 'No items match these filters.' : 'Waiting for a market snapshot.'),
-    node('p', snapshot ? 'Adjust search or categories, or uncheck Only listed items to browse the full catalog.'
-      : 'Use Refresh to check for published data.'));
+  $('browser-empty').replaceChildren(...market ? [node('h3', 'No items match these filters.'),
+    node('p', 'Adjust search or categories, or uncheck Only listed items to browse the full catalog.')]
+    : marketError ? [node('h3', 'The full item list couldn’t load.'), node('p', `${marketError} Use Refresh to try again.`)]
+      : loadingMarket ? [node('h3', 'Loading the full item list…')]
+        : [node('h3', 'Waiting for a market snapshot.'), node('p', 'Use Refresh to check for published data.')]);
   for (const button of document.querySelectorAll('.browser-sort')) button.closest('th').setAttribute('aria-sort', button.dataset.browserSort === browserSort.key ? browserSort.direction === 1 ? 'ascending' : 'descending' : 'none');
 }
 
@@ -628,6 +634,26 @@ function showProfit(row) {
   if (!$('profit-dialog').open) $('profit-dialog').showModal();
 }
 
+// Keeps the Data browser on the same publication as the trade tables.
+async function refreshMarket() {
+  if (loadingMarket || !snapshot || market?.generatedAt === snapshot.generatedAt) return;
+  loadingMarket = true;
+  marketError = null;
+  renderBrowser();
+  try {
+    const response = await fetch(MARKET_ORIGIN + '/api/market', { cache: 'no-cache', signal: AbortSignal.timeout(30_000) });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'The request failed.');
+    market = { generatedAt: result.market?.generatedAt, retainedAt: result.market?.retainedAt, rows: marketRows(result.market) };
+    categoryFilters.browser.setCategories([...new Set(market.rows.map((row) => row.category))].sort((a, b) => a.localeCompare(b)));
+  } catch (failure) {
+    marketError = failure.message;
+  } finally {
+    loadingMarket = false;
+    renderBrowser();
+  }
+}
+
 async function refreshSnapshot({ background = false } = {}) {
   if (refreshingSnapshot) return;
   refreshingSnapshot = true;
@@ -639,7 +665,7 @@ async function refreshSnapshot({ background = false } = {}) {
   }
   try {
     // Let the browser revalidate its cached ETag without a cross-origin preflight.
-    const response = await fetch(MARKET_ORIGIN + '/api/snapshot', {
+    const response = await fetch(MARKET_ORIGIN + '/api/trades', {
       cache: 'no-cache',
       signal: AbortSignal.timeout(30_000)
     });
@@ -670,6 +696,7 @@ async function refreshSnapshot({ background = false } = {}) {
     $('collect').disabled = false;
     $('collect').textContent = 'Refresh';
   }
+  if (activeView === 'browser') await refreshMarket();
 }
 
 function checkForSnapshot() {
@@ -743,7 +770,9 @@ selectView('resale');
 await refreshSnapshot();
 setInterval(() => {
   if (snapshot) {
-    if (Date.parse(snapshot.retainedAt) <= Date.now() - 30 * 86400000) snapshot = null;
+    const expired = (data) => Date.parse(data?.retainedAt) <= Date.now() - 30 * 86400000;
+    if (expired(snapshot)) snapshot = null;
+    if (expired(market)) market = null;
     render();
   }
   return checkForSnapshot();

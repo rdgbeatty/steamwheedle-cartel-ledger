@@ -5,10 +5,10 @@ export class CategoryFilter {
     this.container = container; this.summary = summary; this.onChange = onChange;
     this.selected = null; this.categories = []; this.source = null;
   }
-  setRows(rows) {
-    if (this.source === rows) return;
-    this.source = rows;
-    this.categories = [...new Set(rows.map((row) => row.category))].sort((a, b) => a.localeCompare(b));
+  setCategories(categories) {
+    if (this.source === categories) return;
+    this.source = categories;
+    this.categories = categories;
     this.draw();
   }
   matches(row) { return this.selected === null || this.selected.has(row.category); }
