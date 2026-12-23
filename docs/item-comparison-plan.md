@@ -58,7 +58,7 @@ The 29 item batches worth 1g or more need 1–15 units each. Recipes and craftin
 - **Missed sales.** Estimate how many last-bucket disappearances were purchases, for example from how often items vanish in earlier buckets.
 - **Do exits hold?** Use the [Dec 19 outcomes](trade-validation-review.md#did-the-exits-hold-up): repeat sales, volume reached and price held over the next eight hours. Use more items and dates than the sample above.
 - **Alliance demand for items**, to size Neutral → Alliance.
-- **Origin check.** Compare tooltips in game for a few items listed with different origins, including one piece of gear.
+- **Origin check.** Compare tooltips in game for items listed with different origins. The [probe addon](adr/26-origin-check.md) now does this for all 3,386 listed items with several versions.
 
 ## Replay results
 

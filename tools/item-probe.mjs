@@ -1,10 +1,12 @@
 // Round trip with the Ledger Item Probe addon in the Forever game client.
 //   node tools/item-probe.mjs install   copy the addon and write its item list
 //   node tools/item-probe.mjs import    read the addon's saved results
+//   node tools/item-probe.mjs uninstall remove the files install wrote
 // The item list holds the auctioned items that Blizzard's Forever item API
-// does not return. See addon/LedgerItemProbe and docs/adr/19-game-client-items.md.
+// does not return, and every listed version of items with more than one.
+// See addon/LedgerItemProbe and docs/adr/19-game-client-items.md.
 // The imported file is committed and merged into the catalog by the Worker.
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
@@ -13,6 +15,7 @@ const SOURCE = new URL(`../addon/${ADDON}/`, import.meta.url);
 const OUTPUT = new URL('../shared/game-client-items.json', import.meta.url);
 const SNAPSHOT = 'https://gathering-ledger.gathering-ledger.workers.dev/api/snapshot';
 const client = process.env.WOW_FOREVER_DIR ?? '/mnt/c/Program Files (x86)/World of Warcraft/_forever_';
+const target = join(client, 'Interface', 'AddOns', ADDON);
 
 // Parses the subset of Lua that SavedVariables files use: tables, strings,
 // numbers, booleans and nil, with [key] = value or positional entries.
@@ -78,10 +81,30 @@ export function parseSavedVariables(text) {
   }
 }
 
-export function requestsLua(ids, generatedAt) {
+// Items to read: those the API lacks now, plus everything already in the committed file.
+// The file replaces API gaps, so rows it filled no longer look like gaps.
+export function requestIds(rows, known) {
+  return [...new Set([...known, ...rows.filter((row) => row.metadataSource === 'auction' || row.sellPrice == null).map((row) => row.id)])].sort((a, b) => a - b);
+}
+
+// Listed versions of each item that has several, as "context;bonuses;type:value" joined by "|".
+export function versionRequests(rows) {
+  const versions = new Map();
+  for (const { id, variant, quotes } of rows) {
+    if (!Object.values(quotes).some((quote) => quote?.auctions > 0)) continue;
+    const [context, bonuses, modifiers] = variant ? JSON.parse(variant) : ['', [], []];
+    const text = [context ?? '', bonuses.join(','), modifiers.map((pair) => pair.join(':')).join(',')].join(';');
+    if (!/^\d*;[\d,]*;[\d:,]*$/.test(text)) throw new Error(`Unexpected version of item ${id}.`);
+    versions.set(id, [...(versions.get(id) ?? []), text]);
+  }
+  return [...versions].filter(([, list]) => list.length > 1).sort(([a], [b]) => a - b).map(([id, list]) => [id, list.join('|')]);
+}
+
+export function requestsLua(ids, generatedAt, versions = []) {
   const lines = [];
   for (let index = 0; index < ids.length; index += 20) lines.push(`  ${ids.slice(index, index + 20).join(', ')},`);
-  return `-- Written by tools/item-probe.mjs. Items to read from the game client.\nLedgerItemProbeRequests = {\n generatedAt = "${generatedAt}",\n ids = {\n${lines.join('\n')}\n },\n}\n`;
+  return `-- Written by tools/item-probe.mjs. Items to read from the game client.\nLedgerItemProbeRequests = {\n generatedAt = "${generatedAt}",\n ids = {\n${lines.join('\n')}\n },\n` +
+    ` versions = {\n${versions.map(([id, list]) => `  [${id}] = "${list}",\n`).join('')} },\n}\n`;
 }
 
 // Keeps complete, well-formed entries only. Sell price 0 is valid: the item
@@ -101,6 +124,22 @@ export function importResults(db) {
     readAt: Number.isFinite(db?.completedAt) ? new Date(db.completedAt * 1000).toISOString() : null, items, missing };
 }
 
+// Differences by field for origin groups that did not match, for the console.
+export function originSummary(origins) {
+  if (!origins) return 'No version comparison in the saved results.';
+  const fields = {};
+  const list = (value) => Array.isArray(value) ? value : Object.values(value ?? {});
+  for (const { readings } of list(origins.different)) {
+    const [first, ...rest] = list(readings).map(list);
+    for (const field of ['name', 'quality', 'itemLevel', 'actualLevel', 'minLevel', 'sellPrice', 'text'])
+      if (rest.some((reads) => reads.some((read, i) => read[field] !== first[i][field]))) fields[field] = (fields[field] ?? 0) + 1;
+  }
+  return `Origins: ${origins.same} of ${origins.groups} groups identical, ${list(origins.different).length} differ ${JSON.stringify(fields)}, ` +
+    `${list(origins.unread).length} items unread. Suffix control: ${origins.suffixDifferent} differ, ${origins.suffixSame} the same. ` +
+    `Links returned intact: ${origins.echoed}, altered: ${origins.altered}. Reader: ${origins.reader}.` +
+    (list(origins.errors).length ? ` Errors: ${list(origins.errors).join('; ')}` : '');
+}
+
 // The committed file keeps the fields the catalog uses, one item per line.
 export const DATA_COLUMNS = ['id', 'name', 'sellPrice', 'classId', 'subclassId'];
 export function dataFile(result) {
@@ -115,12 +154,19 @@ async function install() {
   const raw = Buffer.from(await response.arrayBuffer());
   const body = JSON.parse((raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8'));
   const snapshot = body.snapshot ?? body;
-  const ids = [...new Set(snapshot.rows.filter((row) => row.metadataSource === 'auction' || row.sellPrice == null).map((row) => row.id))].sort((a, b) => a - b);
-  const target = join(client, 'Interface', 'AddOns', ADDON);
+  const known = JSON.parse(await readFile(OUTPUT, 'utf8')).items.map(([id]) => id);
+  const ids = requestIds(snapshot.rows, known), versions = versionRequests(snapshot.rows);
   await mkdir(target, { recursive: true });
   for (const file of [`${ADDON}.toc`, `${ADDON}.lua`]) await copyFile(new URL(file, SOURCE), join(target, file));
-  await writeFile(join(target, 'Requests.lua'), requestsLua(ids, new Date().toISOString()));
-  console.log(`Installed ${ADDON} with ${ids.length} item IDs at ${target}.`);
+  await writeFile(join(target, 'Requests.lua'), requestsLua(ids, new Date().toISOString(), versions));
+  console.log(`Installed ${ADDON} with ${ids.length} item IDs and ${versions.length} items to compare at ${target}.`);
+}
+
+// Removes only what install wrote. The folder stays if anything else is in it.
+async function uninstall() {
+  for (const file of [`${ADDON}.toc`, `${ADDON}.lua`, 'Requests.lua']) await rm(join(target, file), { force: true });
+  await rmdir(target);
+  console.log(`Removed ${target}.`);
 }
 
 async function savedVariablesFile() {
@@ -137,13 +183,16 @@ async function savedVariablesFile() {
 
 async function importCommand() {
   const { text } = await savedVariablesFile();
-  const result = importResults(parseSavedVariables(text).LedgerItemProbeDB);
+  const db = parseSavedVariables(text).LedgerItemProbeDB;
+  const result = importResults(db);
   await writeFile(OUTPUT, dataFile(result));
   const priced = result.items.filter((item) => item.sellPrice !== null).length;
   console.log(`Read ${result.items.length} items (${priced} with a sell price), ${result.missing.length} without data, client ${result.build}. Wrote shared/game-client-items.json.`);
+  console.log(originSummary(db.origins));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const command = process.argv[2];
-  await (command === 'install' ? install() : command === 'import' ? importCommand() : Promise.reject(new Error('Use install or import.')));
+  const run = { install, import: importCommand, uninstall }[command];
+  await (run ? run() : Promise.reject(new Error('Use install, import or uninstall.')));
 }

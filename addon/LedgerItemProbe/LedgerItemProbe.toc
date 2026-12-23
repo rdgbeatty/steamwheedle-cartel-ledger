@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Ledger Item Probe
-## Notes: Reads item names, classes and vendor sell prices from the game client for the Steamwheedle Cartel Ledger catalog. Type /ledgerprobe.
-## Version: 1
+## Notes: Reads item names, classes and vendor prices from the game client and compares item versions for the Steamwheedle Cartel Ledger. Type /ledgerprobe.
+## Version: 2
 ## SavedVariables: LedgerItemProbeDB
 
 Requests.lua

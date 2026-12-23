@@ -1,0 +1,5 @@
+# ADR 26 — Check item origins in the game client
+
+**Owner decision (Dec 23, 2026).** The owner asked for the in-game origin check in the [expansion plan](../item-comparison-plan.md) to be written into the installed **Ledger Item Probe** addon. Changes in the game folder are limited to that addon, and it is to be cleaned up after the scan.
+
+**AI decision.** The addon builds an item link for every listed version of items that have several, and compares name, item level, required level, vendor price and full tooltip among versions with the same bonus list. It reads each link at levels 60 and 20, because modifier 28 is a content tuning ID that can scale an item. A mismatch counts only after three rereads, since text loads late. Two checks guard against a false match: the client must return the origin fields it was given, and random-suffix versions should differ. Merge origins only where the scan finds them identical. The same run refreshes the [game-client item data](19-game-client-items.md) for build 1.60.1 71619. A rescan now keeps items the committed file already filled. The addon saves only static item data.

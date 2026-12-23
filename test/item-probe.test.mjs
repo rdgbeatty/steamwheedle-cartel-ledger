@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSavedVariables, importResults, requestsLua } from '../tools/item-probe.mjs';
+import { importResults, originSummary, parseSavedVariables, requestIds, requestsLua, versionRequests } from '../tools/item-probe.mjs';
 
 const saved = `
 LedgerItemProbeDB = {
@@ -53,4 +53,31 @@ test('the request list is valid Lua in rows of 20', () => {
   const parsed = parseSavedVariables(requestsLua(ids, '2026-12-11T00:00:00.000Z')).LedgerItemProbeRequests;
   assert.deepEqual(parsed.ids, ids);
   assert.equal(parsed.generatedAt, '2026-12-11T00:00:00.000Z');
+});
+
+test('a rescan keeps items the committed file already filled', () => {
+  const rows = [{ id: 5, metadataSource: 'game-client', sellPrice: 10 }, { id: 3, metadataSource: 'auction', sellPrice: 1 },
+    { id: 9, metadataSource: 'catalog', sellPrice: null }, { id: 1, metadataSource: 'catalog', sellPrice: 4 }];
+  assert.deepEqual(requestIds(rows, [5, 7]), [3, 5, 7, 9]);
+});
+
+test('listed versions of items with several are written for the addon', () => {
+  const listed = { alliance: { auctions: 1 } }, gone = { alliance: { auctions: 0 }, horde: null };
+  const rows = [
+    { id: 8, variant: '[1,[12718],[[28,5245]]]', quotes: listed }, { id: 8, variant: '[0,[],[]]', quotes: listed },
+    { id: 8, variant: '[7,[],[]]', quotes: gone }, { id: 4, variant: '', quotes: listed }, { id: 4, variant: '[14,[],[]]', quotes: listed },
+    { id: 6, variant: '', quotes: listed }
+  ];
+  const versions = versionRequests(rows);
+  assert.deepEqual(versions, [[4, ';;|14;;'], [8, '1;12718;28:5245|0;;']]);
+  assert.deepEqual(parseSavedVariables(requestsLua([4], 'now', versions)).LedgerItemProbeRequests.versions, { 4: ';;|14;;', 8: '1;12718;28:5245|0;;' });
+  assert.throws(() => versionRequests([{ id: 1, variant: '["\\"",[],[]]', quotes: listed }]), /Unexpected version/);
+});
+
+test('the origin summary names the fields that differ', () => {
+  const read = (itemLevel, sellPrice) => [{ name: 'A', itemLevel, sellPrice, text: 'A' + itemLevel }, { name: 'A', itemLevel: 20, sellPrice, text: 'A' }];
+  const summary = originSummary({ groups: 2, same: 1, different: [{ readings: [read(50, 9), read(53, 9)] }], unread: {}, suffixDifferent: 4,
+    suffixSame: 0, echoed: 6, altered: 0, reader: 'C_TooltipInfo' });
+  assert.match(summary, /1 of 2 groups identical, 1 differ \{"itemLevel":1,"text":1\}, 0 items unread/);
+  assert.match(originSummary(undefined), /No version comparison/);
 });
