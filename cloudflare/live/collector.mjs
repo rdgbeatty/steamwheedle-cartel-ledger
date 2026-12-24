@@ -29,6 +29,7 @@ const HOUR = 3_600_000, DAY = 24 * HOUR, RETENTION = 30 * DAY;
 const POLL_INTERVAL = 5 * 60_000;
 const CATALOG_KEY = 'collector-catalog-v1';
 const SCHEDULE_KEY = 'scheduled-collection';
+const SNAPSHOT_INSTANCE = 'snapshot';
 // A finished UTC day waits this long for late source updates before it is regrouped by item.
 const SEAL_DELAY = 3 * HOUR;
 const SEAL_TIME = 2 * 60_000;
@@ -142,7 +143,25 @@ export class MarketCollector extends DurableObject {
       if (!force && previous?.catalog === catalogVersion &&
           versions.every((version, index) => version === previous.versions[index]))
         return { status: 'unchanged', requests: client.requests, ...(Object.keys(sales).length ? { sales, returns } : {}) };
-      phase = 'read-history';
+      phase = 'snapshot';
+      // A separate instance has its own CPU limit, which one run could otherwise exceed.
+      const snapshot = await this.env.COLLECTOR.getByName(SNAPSHOT_INSTANCE).publishSnapshot({ houses, commodities, catalog, startedAt });
+      if (snapshot.status === 'failed') return snapshot;
+      await this.ctx.storage.put('published', { catalog: catalogVersion, versions });
+      return { ...snapshot, requests: client.requests, sales, returns };
+    } catch (error) {
+      if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
+      return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
+    } finally {
+      client.dispose();
+    }
+  }
+
+  // Builds and publishes the snapshot from the committed books. Runs in its own instance.
+  async publishSnapshot({ houses, commodities, catalog, startedAt }) {
+    const control = this.env.CONTROL.getByName('live');
+    let phase = 'read-history';
+    try {
       const frames = {};
       for (const faction of FACTIONS) {
         const { id, observedAt, version } = houses[faction];
@@ -175,14 +194,10 @@ export class MarketCollector extends DurableObject {
       });
       const digest = createHash('sha256').update(body).digest('hex');
       const result = await control.publishSnapshot({ startedAt, retainedAt, digest }, body, views);
-      await this.ctx.storage.put('published', { catalog: catalogVersion, versions });
       return { status: result.reused ? 'unchanged' : 'published', rows, bytes: body.length,
-        viewBytes: Object.fromEntries(Object.entries(views).map(([view, data]) => [view, data.length])), requests: client.requests, sales, returns, salesRead, usualRead, supportRead };
-    } catch (error) {
-      if (error instanceof BudgetError) return { status: 'deferred', retryAt: error.retryAt };
-      return { status: 'failed', phase, ...(error.name === 'ApiError' ? { reason: error.message } : {}) };
-    } finally {
-      client.dispose();
+        viewBytes: Object.fromEntries(Object.entries(views).map(([view, data]) => [view, data.length])), salesRead, usualRead, supportRead };
+    } catch {
+      return { status: 'failed', phase };
     }
   }
 

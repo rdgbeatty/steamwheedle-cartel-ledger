@@ -1,0 +1,5 @@
+# ADR 28 — Keep collection inside its CPU limit
+
+**External constraint.** A Durable Object gets [30 CPU seconds per invocation](https://developers.cloudflare.com/durable-objects/platform/limits/) by default, and the project stays on Workers Free. On Dec 23–24, 2026, publishing runs used 12.4 to 28.6 seconds. Similar work varied about twofold, so the slowest runs had almost no room left.
+
+**AI decision.** The collector commits the market books and sales estimates first, then a second instance of the same object builds and publishes the snapshot from those committed books. Each has its own CPU limit, and a failed snapshot is retried at the next five-minute check. The first instance waits for the second, which adds a little billed duration. The feed reader now finds listing boundaries with a byte scan and leaves the rest to `JSON.parse`, replacing a JavaScript tokenizer that took half of the CPU time in a local profile. It gave the same result as the old reader on 56,108 valid and damaged test feeds and three full-size ones. [How to check CPU time](../../cloudflare/live/README.md#operating-the-collector)
