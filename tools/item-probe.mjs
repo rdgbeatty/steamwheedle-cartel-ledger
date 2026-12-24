@@ -13,6 +13,7 @@ import { gunzipSync } from 'node:zlib';
 const ADDON = 'LedgerItemProbe';
 const SOURCE = new URL(`../addon/${ADDON}/`, import.meta.url);
 const OUTPUT = new URL('../shared/game-client-items.json', import.meta.url);
+const ORIGINS = new URL('../shared/item-origins.json', import.meta.url);
 const SNAPSHOT = 'https://gathering-ledger.gathering-ledger.workers.dev/api/snapshot';
 const client = process.env.WOW_FOREVER_DIR ?? '/mnt/c/Program Files (x86)/World of Warcraft/_forever_';
 const target = join(client, 'Interface', 'AddOns', ADDON);
@@ -140,6 +141,17 @@ export function originSummary(origins) {
     (list(origins.errors).length ? ` Errors: ${list(origins.errors).join('; ')}` : '');
 }
 
+// Versions that differ only by origin are one item unless the scan could not confirm it.
+// Lists those exceptions by item ID. See docs/adr/26-origin-check.md.
+export function originFile(origins, { build, readAt }) {
+  const list = (value) => Array.isArray(value) ? value : Object.values(value ?? {});
+  if (!(origins?.groups > 0) || origins.altered > 0 || !(origins.suffixDifferent > 0))
+    throw new Error('The version comparison is missing or its checks failed.');
+  const ids = (values) => [...new Set(values)].sort((a, b) => a - b);
+  return JSON.stringify({ version: 1, build, readAt, groups: origins.groups, versions: origins.versions,
+    different: ids(list(origins.different).map(({ id }) => id)), unread: ids(list(origins.unread)) }) + '\n';
+}
+
 // The committed file keeps the fields the catalog uses, one item per line.
 export const DATA_COLUMNS = ['id', 'name', 'sellPrice', 'classId', 'subclassId'];
 export function dataFile(result) {
@@ -189,6 +201,7 @@ async function importCommand() {
   const priced = result.items.filter((item) => item.sellPrice !== null).length;
   console.log(`Read ${result.items.length} items (${priced} with a sell price), ${result.missing.length} without data, client ${result.build}. Wrote shared/game-client-items.json.`);
   console.log(originSummary(db.origins));
+  await writeFile(ORIGINS, originFile(db.origins, result));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

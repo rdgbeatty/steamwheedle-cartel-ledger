@@ -24,7 +24,7 @@ function market(next, house) {
     const commodity = next() < 0.4, item = commodity ? 2000 + Math.floor(next() * 60) : 1 + Math.floor(next() * 400);
     const quantity = commodity ? 1 + Math.floor(next() * 30) : 1, price = 1 + Math.floor(next() * 5000);
     const bonus = !commodity && next() < 0.4 ? [100 + Math.floor(next() * 4), 400] : null;
-    const row = { id: ++id, item: { id: item, ...(bonus ? { bonus_lists: bonus, context: 1 + Math.floor(next() * 2) } : {}) },
+    const row = { id: ++id, item: { id: item, ...(bonus ? { bonus_lists: bonus, context: 1 + Math.floor(next() * 2) } : !commodity && id % 3 === 0 ? { context: 14 } : {}) },
       quantity, time_left: ['SHORT', 'MEDIUM', 'LONG', 'VERY_LONG'][Math.floor(next() * 4)] };
     if (next() < 0.05) row.bid = price * quantity;
     else if (commodity) row.unit_price = price;
@@ -158,6 +158,7 @@ test('a sealed day answers every request exactly like the hourly day', { timeout
     `/api/sales?items=${ids.join(',')}&house=113&from=${first}&to=${first + 23}`,
     `/api/sales?from=${first}&to=${first + 23}`, `/api/sales?house=116&from=${first + 2}&to=${first + 12}`,
     `/api/commodity-books?date=${new Date(day * DAY).toISOString().slice(0, 10)}&items=${ids.join(',')}`,
+    `/api/commodity-books?date=${new Date(day * DAY).toISOString().slice(0, 10)}&origins=1&items=${ids.join(',')}`,
     `/api/commodity-books?date=${new Date(day * DAY).toISOString().slice(0, 10)}&from=${first + 4}&to=${first + 9}&items=2001,2002,2003,${ids[0]}`
   ];
   const floors = Object.fromEntries(ids.map((id) => [id, 40]));
@@ -177,6 +178,9 @@ test('a sealed day answers every request exactly like the hourly day', { timeout
   assert.ok(before.responses.some(([path, , , body]) => path.startsWith('/api/book') && JSON.parse(body).points[0]?.book[2].length > 1));
   assert.ok(before.support.every((intervals) => intervals.some(({ sales }) => sales.length)));
   assert.equal((await fetch(paths[0])).headers.get('cache-control'), 'no-store');
+  const [plainBooks, originBooks] = before.responses.filter(([path]) => path.startsWith('/api/commodity-books')).map(([, , , body]) =>
+    JSON.parse(body).observations.flatMap(({ books }) => books.map(([, levels]) => levels.reduce((sum, [, units]) => sum + units, 0))).reduce((a, b) => a + b, 0));
+  assert.ok(originBooks > plainBooks && plainBooks > 0);
   const usual = sorted(await stub.usualPrices(110, day));
 
   // No house has moved past the day yet, so nothing is regrouped.

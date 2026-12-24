@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { importResults, originSummary, parseSavedVariables, requestIds, requestsLua, versionRequests } from '../tools/item-probe.mjs';
+import { importResults, originFile, originSummary, parseSavedVariables, requestIds, requestsLua, versionRequests } from '../tools/item-probe.mjs';
 
 const saved = `
 LedgerItemProbeDB = {
@@ -80,4 +80,12 @@ test('the origin summary names the fields that differ', () => {
     suffixSame: 0, echoed: 6, altered: 0, reader: 'C_TooltipInfo' });
   assert.match(summary, /1 of 2 groups identical, 1 differ \{"itemLevel":1,"text":1\}, 0 items unread/);
   assert.match(originSummary(undefined), /No version comparison/);
+});
+
+test('origin exceptions are listed only when the scan checks passed', () => {
+  const origins = { groups: 3, versions: 7, suffixDifferent: 2, altered: 0, different: [{ id: 9 }, { id: 4 }, { id: 9 }], unread: { 1: 8 } };
+  const scan = { build: '1.60.1 71619', readAt: 'now' };
+  assert.deepEqual(JSON.parse(originFile(origins, scan)), { version: 1, ...scan, groups: 3, versions: 7, different: [4, 9], unread: [8] });
+  for (const problem of [{ groups: 0 }, { altered: 1 }, { suffixDifferent: 0 }])
+    assert.throws(() => originFile({ ...origins, ...problem }, scan), /checks failed/);
 });

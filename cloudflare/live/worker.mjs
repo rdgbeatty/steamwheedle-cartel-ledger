@@ -8,6 +8,7 @@ import { LATEST_SNAPSHOT_KEY, MarketCollector, MAX_SNAPSHOT } from './collector.
 import { SNAPSHOT_VIEWS } from '../../shared/snapshot-views.mjs';
 import { bookParts, MAX_BOOK, SHARDS, unpackBlock } from './stream-book.mjs';
 import { COMMODITY_BOOKS_PATH, commodityQuery, selectCommodities } from './commodity-books.mjs';
+import { isOriginVersion, mergeLevels } from './origins.mjs';
 import { AMBIGUITY_TAGS, decodeEstimate, ESTIMATE_VERSION, estimateSummary } from './sales-classifier.mjs';
 import { BOOK_GROUPS, BookBuilder, BookVerifier, chartCursor, chartRow, depthCursor, depthRow, packGroup, SALES_GROUPS, SalesBuilder,
   salesHeaderRow, salesRow, salesRows, SEAL_VERSION, unpackGroup } from './sealed-day.mjs';
@@ -590,12 +591,12 @@ export class BookDay extends DurableObject {
     }
   }
 
-  async commodityBooks({ date, from, to, items }, validators) {
+  async commodityBooks({ date, from, to, items, origins }, validators) {
     const selection = await selectCommodities(items, this.env.EXPIRY, HOUSES);
     if (!selection) return commodityError('The current commodity list has not been collected. Try again later or specify items.', 503);
     if (selection.tooLarge) return commodityError('The current commodity list exceeds the query limit. Specify a smaller item list.', 422);
 
-    const metadata = { version: 1, dataset: 'forever-us-pvp', date, from, to, selection };
+    const metadata = { version: 1, dataset: 'forever-us-pvp', date, from, to, selection, ...(origins ? { origins } : {}) };
     const publications = this.hasPublications() && !this.expired()
       ? this.sql.exec('SELECT hour,house,source,version FROM publications WHERE hour BETWEEN ? AND ? ORDER BY hour,house', from, to).toArray()
       : [];
@@ -609,9 +610,9 @@ export class BookDay extends DurableObject {
       if (!byShard.has(shard)) byShard.set(shard, new Set());
       byShard.get(shard).add(item);
     }
-    let readBooks = (publication) => this.readCommodityDepth(publication, byShard);
+    let readBooks = (publication) => this.readCommodityDepth(publication, byShard, origins);
     if (byShard.size && publications.length && this.sealed()) {
-      readBooks = await this.sealedLadders(selection.items);
+      readBooks = await this.sealedLadders(selection.items, origins);
     } else if (byShard.size) {
       await this.loadKeys(publications.map(({ hour }) => hour));
       if (publications.some(({ hour }) => !this.keys.has(hour))) return commodityError('Market history is temporarily unavailable.', 503);
@@ -637,7 +638,7 @@ export class BookDay extends DurableObject {
     return new Response(body, { headers: { ...headers, 'content-type': 'application/json; charset=utf-8' } });
   }
 
-  async readCommodityDepth({ hour, house, source, version }, byShard) {
+  async readCommodityDepth({ hour, house, source, version }, byShard, origins) {
     if (hour <= hourNow() - 2160) throw Error('Publication expired.');
     if (!byShard.size) return [];
     const key = this.keys.get(hour);
@@ -655,25 +656,23 @@ export class BookDay extends DurableObject {
       const quotes = unpackBlock(bytes(await open(key, chart)));
       const matches = [];
       for (const [index, [id, variant, price]] of quotes.entries()) {
-        if (!variant && price !== null && ids.has(id)) matches.push([index, id]);
+        if ((origins ? isOriginVersion(variant) : !variant) && price !== null && ids.has(id)) matches.push([index, id]);
       }
       if (!matches.length) continue;
       const ladders = unpackBlock(bytes(await open(key, depth)));
-      for (const [index, id] of matches) {
-        books.push([id, ladders[index][2].map(([price, quantity]) => [price, quantity])]);
-      }
+      for (const [index, id] of matches) books.push([id, ladders[index][2]]);
     }
-    return books.sort(([a], [b]) => a - b);
+    return combineBooks(books);
   }
 
   // Base-item ladders from a sealed day, read for each publication in ascending order.
-  async sealedLadders(items) {
+  async sealedLadders(items, origins) {
     const { hour: first } = this.sealed(), key = await this.sealKey();
     if (!key) throw Error('Publication expired.');
     const wanted = new Set(items), cursors = new Map(HOUSES.map((house) => [house, []]));
     for (const group of new Set(items.map((item) => item % BOOK_GROUPS))) {
       for (const [id, variant, house, changes] of await this.sealedGroup(depthRow(group), key))
-        if (!variant && wanted.has(id)) cursors.get(house).push([id, depthCursor(changes)]);
+        if ((origins ? isOriginVersion(variant) : !variant) && wanted.has(id)) cursors.get(house).push([id, depthCursor(changes)]);
     }
     const firstHour = Math.floor(first / 24) * 24;
     return ({ hour, house }) => {
@@ -681,9 +680,9 @@ export class BookDay extends DurableObject {
       const books = [];
       for (const [id, at] of cursors.get(house)) {
         const book = at(hour - firstHour);
-        if (book?.[2].length) books.push([id, book[2].map(([price, quantity]) => [price, quantity])]);
+        if (book?.[2].length) books.push([id, book[2]]);
       }
-      return books.sort(([a], [b]) => a - b);
+      return combineBooks(books);
     };
   }
 
@@ -920,6 +919,16 @@ async function serveHistory(env, item, variant, from, to) {
     'access-control-allow-origin': PAGES_ORIGIN, 'content-type': 'application/json',
     'cache-control': keep > 0 && days.every(({ final }) => final) ? 'private, max-age=' + keep : 'no-store'
   } });
+}
+
+// One ladder of [price, quantity] per item, ascending by ID.
+function combineBooks(books) {
+  const items = new Map();
+  for (const [id, levels] of books) {
+    const ladder = levels.map(([price, quantity]) => [price, quantity]);
+    if (items.has(id)) items.get(id).push(ladder); else items.set(id, [ladder]);
+  }
+  return [...items].sort(([a], [b]) => a - b).map(([id, ladders]) => [id, mergeLevels(ladders)]);
 }
 
 const dayStub = (env, hour) => env.BOOKS.getByName('forever-us-pvp/' + Math.floor(hour / 24));

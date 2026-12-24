@@ -60,7 +60,7 @@ Dec. 12 sizing used 24 hours ending at UTC epoch hour 499196. At hourly publicat
 
 ## Commodity books
 
-`GET /api/commodity-books?date=YYYY-MM-DD` streams a UTC day from the existing history objects. Optional `from` and `to` are inclusive UTC epoch hours within the date, using the same units as `/api/history`. By default the response includes the retained hours of that date through the current UTC source hour. Specify `items=13467,13755,6889` for up to 1,500 explicit base-item IDs, subject to the platform URL size limit. The response uses format `version: 1` and `dataset: "forever-us-pvp"`.
+`GET /api/commodity-books?date=YYYY-MM-DD` streams a UTC day from the existing history objects. Optional `from` and `to` are inclusive UTC epoch hours within the date, using the same units as `/api/history`. By default the response includes the retained hours of that date through the current UTC source hour. Specify `items=13467,13755,6889` for up to 1,500 explicit base-item IDs, subject to the platform URL size limit. Add `origins=1` with `items=` to combine versions that differ only by [origin](../../docs/adr/26-origin-check.md) into one ladder per item. The response uses format `version: 1` and `dataset: "forever-us-pvp"`.
 
 By default `selection.basis` is `current-commodity-feed`. The collector records the base item IDs seen in the commodities feed for each house in its existing `prior-*` metadata. The endpoint uses the union of the three lists, with a maximum of 4,000 IDs. Older books use this current universe. Each returned ladder is drawn from the deduplicated combined book for that hour. An explicit selection uses `requested-items` and works with the older archive before all three commodity lists are available.
 

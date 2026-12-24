@@ -25,7 +25,10 @@ export function commodityQuery(params, nowHour) {
     if (ids.length > MAX_REQUESTED_ITEMS || ids.some((id) => !/^\d+$/.test(id) || !validItem(Number(id)))) return null;
     items = [...new Set(ids.map(Number))].sort((a, b) => a - b);
   }
-  return { date, from: retainedFrom, to, items };
+  // Combines versions that differ only by origin. Only sensible for items without random suffixes.
+  const origins = params.get('origins');
+  if (origins !== null && (origins !== '1' || !items)) return null;
+  return { date, from: retainedFrom, to, items, origins: origins === '1' };
 }
 
 function hourParam(value, fallback) {
