@@ -1,0 +1,5 @@
+# ADR 27 — Combine item origins in the sales comparison
+
+**Owner decision (Dec 23, 2026).** The owner approved adding non-commodity items to the experimental comparison and ran the [in-game origin check](26-origin-check.md) so that identical versions could be merged. The original rankings keep one row per version.
+
+**AI decision.** The comparison reads all versions of an item that differ only by context or modifiers as one book, because the scan found every readable group identical and sales are already recorded per base item. The snapshot carries these as `mergedRows`, separate from `rows`. Unconfirmed recipes stay separate, and any item with a random suffix now or in the last 14 days stays out. New items follow the same rule until the next scan. The [ADR 25](25-item-comparison.md) evidence rule applies unchanged. It was chosen before this [replay](../item-comparison-plan.md#replay-of-merged-origins), where merged items did at least as well as single-version items. The usual price takes the cheapest version's daily median, which can sit slightly above the true combined median. Combined rows have no hourly streak, so the observations filter hides them.

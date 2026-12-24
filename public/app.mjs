@@ -348,8 +348,9 @@ function supportRow(row, result, direct) {
   const volume = node('td', plan ? quantity(result.volume) : '—');
   const nearby = node('td', quantity(evidence.nearby));
   if (result.light) line(nearby, 'High demand · light supply');
-  const name = itemCell(row);
+  const name = itemCell(row.versions ? { ...row, variant: row.chartVariant } : row);
   if (item) line(name, 'Item · one per post');
+  if (row.versions > 1) line(name, `${row.versions} origins combined · chart shows one`);
   tr.append(name, assessment, profit, buy, target, volume, nearby);
   if (!direct) {
     const route = node('td', plan ? 'List at ' + plainMoney(plan.listAt) : '—');
@@ -360,7 +361,12 @@ function supportRow(row, result, direct) {
   return tr;
 }
 
-function renderSupport(view, candidates, settings, filters) {
+// Items listed from several origins, one row each. They appear only in the sales comparison.
+function mergedCandidates(view, query, spread) {
+  return spread.required ? [] : (snapshot?.mergedRows ?? []).filter((row) => categoryFilters[view].matches(row) && matchesItemQuery(row, query));
+}
+
+function renderSupport(view, candidates, settings, filters, spread) {
   if (!$(view + '-support').open) return;
   const control = suffix => $(view + '-support-' + suffix);
   const direct = view === 'resale', header = snapshot?.support;
@@ -386,7 +392,8 @@ function renderSupport(view, candidates, settings, filters) {
     .map(([name, label, windows]) => `${label} ${windows[faction].hours.toFixed(1)}h of ${windows.window}h` +
       (covered(windows[faction], SUPPORT_RULES[name]) ? '' : ` (needs ${SUPPORT_RULES[name].coverage}h and the latest hour)`));
   control('status').textContent = header?.version !== 1 || !coverage.length ? 'This snapshot has no price support data. Original rankings remain available.' :
-    `${matches.length} candidates · Sales covered: ${coverage.join(', ')} · Ranked by supported profit`;
+    `${matches.length} candidates · Sales covered: ${coverage.join(', ')} · Ranked by supported profit` +
+      (spread.required && header.items && kind !== 'commodity' ? ' · Items with several origins have no hourly history and are hidden by the observations filter' : '');
   control('table').hidden = !matches.length;
   control('rows').replaceChildren(...matches.slice(0, limit).map(({ row, result }) => supportRow(row, result, direct)));
   control('more').hidden = matches.length <= limit;
@@ -419,7 +426,9 @@ function renderMarket() {
   const candidates = (snapshot?.rows ?? []).filter((row) => row.quotes?.alliance?.priceLevels?.length &&
     categoryFilters.market.matches(row) && matchesItemQuery(row, query));
   const scored = candidates.map((row) => ({ ...row, score: tradeScore(row, settings) }));
-  renderSupport('market', filters ? scored.filter(steady) : [], settings, filters);
+  const merged = mergedCandidates('market', query, spread).filter((row) => row.quotes.alliance?.priceLevels?.length)
+    .map((row) => ({ ...row, score: tradeScore(row, settings) }));
+  renderSupport('market', filters ? [...scored.filter(steady), ...merged] : [], settings, filters, spread);
   const matches = filters ? scored.filter((row) => steady(row) && (scoreMatches(row.score, filters) || unsizedCandidate(row.score, filters, settings))) : [];
   const rows = sortScoreRows(matches, sort);
   if (filters) renderMissBars(candidates, filters, steady);
@@ -540,7 +549,9 @@ function renderResale() {
     Number.isSafeInteger(row.quotes.alliance.buyoutUnits) && row.quotes.alliance.buyoutUnits >= minVolume);
   const eligible = spread.required ? volumeMatches.filter((row) =>
     spreadObservations(spread.state, 'resale', row) >= spread.required) : volumeMatches;
-  renderSupport('resale', eligible, settings);
+  const merged = mergedCandidates('resale', query, spread).map((row) => ({ ...row, resale: neutralResale(row, settings) }))
+    .filter((row) => validVolume && row.resale.status === 'profitable' && (!filterVolume || row.quotes.alliance.buyoutUnits >= minVolume));
+  renderSupport('resale', [...eligible, ...merged], settings, null, spread);
   const rows = sortResaleRows(eligible, resaleSort);
   const lowVolume = validVolume && filterVolume ? profitable.length - volumeMatches.length : 0;
   const unavailable = candidates.filter((row) => row.resale.status === 'unavailable').length;

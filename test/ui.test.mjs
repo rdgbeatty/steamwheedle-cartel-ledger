@@ -952,6 +952,7 @@ test('both comparison panels work offline, filter independently and leave origin
   const steady = price => ({ ...evidence(price), levels: [{ price, raw: 30, units: 24, active: 7 }] });
   initialSnapshot.rows.push({ ...structuredClone(initialSnapshot.rows[0]), id: 9001, key: '9001:', name: 'Test Shield',
     support: { item: true, alliance: steady(125), horde: steady(180) } });
+  initialSnapshot.mergedRows = [{ ...structuredClone(initialSnapshot.rows.at(-1)), id: 9002, key: '9002:*', name: 'Test Helm', versions: 4, chartVariant: '[1,[],[]]' }];
   await withUI({ initialSnapshot }, async ({ elements, calls, refreshSnapshot }) => {
     const before = elements['resale-rows'].textContent;
     for (const view of ['resale', 'market']) {
@@ -972,14 +973,23 @@ test('both comparison panels work offline, filter independently and leave origin
       }
       assert.match(body.textContent, /Test Shield.*Item · one per post/);
       if (view === 'resale') assert.match(body.textContent, /4 posts/);
-      assert.match(elements[view + '-support-status'].textContent, /2 candidates.*Commodities 16.0h of 16h, Items 47.5h of 48h/);
+      assert.match(elements[view + '-support-status'].textContent, /3 candidates.*Commodities 16.0h of 16h, Items 47.5h of 48h/);
       const kind = elements[view + '-support-kind'];
       for (const [value, name] of [['commodity', /Copper Ore/], ['item', /Test Shield/]]) {
         kind.value = value;
         await kind.trigger('input');
-        assert.equal(body.children.length, 1);
+        assert.equal(body.children.length, value === 'item' ? 2 : 1);
         assert.match(body.textContent, name);
       }
+      assert.match(body.textContent, /Test Helm.*4 origins combined · chart shows one/);
+      assert.doesNotMatch(elements[view === 'resale' ? 'resale-rows' : 'rows'].textContent, /Test Helm/);
+      const streak = elements[view + '-spread-hours'];
+      streak.value = '2';
+      await streak.trigger('input');
+      assert.doesNotMatch(body.textContent, /Test Helm/);
+      assert.match(elements[view + '-support-status'].textContent, /several origins have no hourly history/);
+      streak.value = '0';
+      await streak.trigger('input');
       kind.value = 'all';
       await kind.trigger('input');
       const mode = elements[view + '-support-mode'];

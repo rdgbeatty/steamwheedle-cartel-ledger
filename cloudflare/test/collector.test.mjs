@@ -8,6 +8,7 @@ import { Miniflare, convertV4MiniflareOptions, Response } from 'miniflare';
 import { reduceHouse } from '../../src/market.mjs';
 import { ALL_ITEMS_SCOPE } from '../../shared/items.mjs';
 import { marketRows } from '../../shared/snapshot-views.mjs';
+import ITEM_ORIGINS from '../../shared/item-origins.json' with { type: 'json' };
 import GAME_CLIENT_ITEMS from '../../shared/game-client-items.json' with { type: 'json' };
 
 const HOUR = 3600_000;
@@ -68,6 +69,7 @@ test('Workers replay streams books, commits history and preserves the last good 
   let source = firstHour + 120_000;
   const spreadItem = 1_000_001, spreadKey = spreadItem + ':';
   const commodity = 1_000_002;
+  const originItem = 1_000_005, suffixItem = 1_000_006, unconfirmedItem = ITEM_ORIGINS.unread[0];
   const totals = { 110: Number(process.env.REPLAY_AUCTIONS ?? 20_000), 113: 6_000, 116: 2_500 };
   let invalidate = false, conditional = 0, tokens = 0;
   let throttle = false;
@@ -83,6 +85,11 @@ test('Workers replay streams books, commits history and preserves the last good 
     }
     if (!commodities) yield { id: 2 ** 39, item: { id: spreadItem }, quantity: 1,
       buyout: house === 110 ? allianceAsk : house === 113 ? 200 : 50 };
+    // No single version is listed on two houses. Only items confirmed as identical combine.
+    const versions = { 110: [{ context: 14 }, 100], 113: [{ context: 1, modifiers: [{ type: 28, value: 5245 }] }, 200], 116: [{ context: 1 }, 50] };
+    const [version, buyout] = versions[house];
+    if (!commodities) for (const [i, id] of [originItem, suffixItem, unconfirmedItem].entries())
+      yield { id: 2 ** 39 + 10 + i, item: { id, ...version, ...(id === suffixItem ? { bonus_lists: [12718] } : {}) }, quantity: 1, buyout, time_left: 'LONG' };
   }
   const mf = new Miniflare(convertV4MiniflareOptions({
     unsafeTriggerHandlers: true,
@@ -308,6 +315,18 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(rowFor(spreadKey).support.item, true);
   assert.deepEqual(rowFor(spreadKey).support.horde.levels[0], { price: 200, raw: 0, units: 0, active: 0 });
   assert.equal(rowFor('1000003:').support.item, undefined);
+  const combined = retried.snapshot.mergedRows;
+  assert.deepEqual(combined.map(({ key }) => key), [originItem + ':*']);
+  assert.equal(combined[0].versions, 3);
+  assert.equal(combined[0].chartVariant, '[14,[],[]]');
+  assert.deepEqual(combined[0].quotes.alliance.priceLevels, [{ unitPrice: 100, quantity: 1, listingCount: 1, totalBuyout: 100 }]);
+  assert.equal(combined[0].quotes.horde.p5Buyout, 200);
+  assert.equal(combined[0].quotes.neutral.minBuyout, 50);
+  assert.equal(combined[0].support.item, true);
+  assert.equal(combined[0].support.alliance.levels[0].price, 100);
+  assert.equal(combined[0].support.horde.levels[0].price, 200);
+  assert.ok(retried.snapshot.rows.filter(({ id }) => [originItem, suffixItem, unconfirmedItem].includes(id)).every(({ support }) => !support));
+  assert.deepEqual((await (await fetch('/api/trades')).json()).snapshot.mergedRows, combined);
   const comparison = rowFor('1000003:').support;
   assert.equal(comparison.alliance.nearby, 20);
   assert.deepEqual(comparison.horde.levels[0], { price: 200, raw: 0, units: 0, active: 0 });

@@ -12,6 +12,8 @@ import { US_PVP } from '../../shared/market.mjs';
 import { withGameClientItems } from '../../shared/items.mjs';
 import { SnapshotViews } from '../../shared/snapshot-views.mjs';
 import GAME_CLIENT_ITEMS from '../../shared/game-client-items.json' with { type: 'json' };
+import ITEM_ORIGINS from '../../shared/item-origins.json' with { type: 'json' };
+import { isOriginVersion, originBooks } from './origins.mjs';
 import { advanceSpreadRoute, hasPositiveSpread, readSpreadPrefix, snapshotPrefix, spreadSources, SPREAD_PERSISTENCE_VERSION, SPREAD_ROUTES } from '../../shared/spread-persistence.mjs';
 import { ARCHIVE_METHOD, backfillArchiveSales } from '../../shared/archive-sales.mjs';
 import { selectCommodities } from './commodity-books.mjs';
@@ -21,6 +23,8 @@ import { bookParts, captureHouse, SHARDS, unpackBlock } from './stream-book.mjs'
 import { classifyListings, decodeListingState, encodeEstimate, encodeListingState, feedTimes, intervalProblem,
   LISTING_STATE_PREFIX, listingStateExpiry } from './sales-classifier.mjs';
 
+// Items whose origins the in-game scan could not confirm as identical.
+const UNCONFIRMED_ORIGINS = new Set([...ITEM_ORIGINS.different, ...ITEM_ORIGINS.unread]);
 const HOUR = 3_600_000, DAY = 24 * HOUR, RETENTION = 30 * DAY;
 const POLL_INTERVAL = 5 * 60_000;
 const CATALOG_KEY = 'collector-catalog-v1';
@@ -285,36 +289,45 @@ export class MarketCollector extends DurableObject {
     }
   }
 
-  // Limit the extra RPC payload to pairs with a profitable spread before stress. Items count
-  // only when every recent listing had the same version, since sales are recorded per base item.
+  // Limit the extra RPC payload to pairs with a profitable spread before stress. Sales are
+  // recorded per base item, so an item's origins are read as one book and items with random
+  // suffixes, now or in the last 14 days, are left out. [ADR 27](../../docs/adr/27-merged-origins.md)
   async supportInputs(houses, frames, commodities, hordeUsual) {
     const allianceUsual = await this.usualPrices(Date.parse(houses.alliance.observedAt), houses.alliance.id);
-    const varied = new Set();
-    for (const usual of [allianceUsual, hordeUsual])
-      for (const key of usual?.prices.keys() ?? []) if (!key.endsWith(':')) varied.add(Number.parseInt(key, 10));
+    const suffixed = new Set(), several = new Set();
+    const note = (id, variant) => { if (variant) (isOriginVersion(variant) ? several : suffixed).add(id); };
+    for (const usual of [allianceUsual, hordeUsual]) for (const key of usual?.prices.keys() ?? []) {
+      const end = key.indexOf(':');
+      note(Number(key.slice(0, end)), key.slice(end + 1));
+    }
     const kindOf = (faction, id) => commodities[faction].has(id) ? 'commodity'
-      : varied.has(id) || FACTIONS.some((name) => commodities[name].has(id)) ? null : 'item';
-    const targets = { alliance: new Map(), horde: new Map() };
+      : suffixed.has(id) || (several.has(id) && UNCONFIRMED_ORIGINS.has(id)) || FACTIONS.some((name) => commodities[name].has(id)) ? null : 'item';
+    const targets = { alliance: new Map(), horde: new Map() }, merged = new Map();
     for (let shard = 0; shard < SHARDS; shard++) {
-      const charts = Object.fromEntries(FACTIONS.map((faction) => [faction, unpackBlock(frames[faction][shard][0])]));
-      for (const chart of Object.values(charts)) for (const [id, variant] of chart) if (variant) varied.add(id);
-      const asks = Object.fromEntries(['alliance', 'neutral'].map((faction) => [faction, new Map(charts[faction]
-        .filter(([id, variant, min]) => !variant && min).map(([id, , min]) => [id, { min, kind: kindOf(faction, id) }]))]));
+      const books = Object.fromEntries(FACTIONS.map((faction) => {
+        const [chart, depth] = frames[faction][shard].map(unpackBlock);
+        for (const [id, variant] of chart) note(id, variant);
+        return [faction, originBooks(chart, depth)];
+      }));
       for (const faction of ['alliance', 'horde']) {
-        const direct = faction === 'alliance', depth = unpackBlock(frames[faction][shard][1]);
-        for (const [i, [id, variant, min, units]] of charts[faction].entries()) {
-          if (variant || !min) continue;
-          const kind = kindOf(faction, id), cost = asks[direct ? 'neutral' : 'alliance'].get(id);
-          if (!kind || cost?.kind !== kind) continue;
-          const levels = depth[i][2];
+        const direct = faction === 'alliance', from = direct ? 'neutral' : 'alliance';
+        for (const [id, { chart: [, , min, units], depth: [, , levels] }] of books[faction]) {
+          const kind = kindOf(faction, id), cost = books[from].get(id)?.chart[2];
+          if (!min || !cost || !kind || kindOf(from, id) !== kind) continue;
           const ask = direct ? min : unitPercentile(levels, units);
-          if (cost.min >= ask * (direct ? 0.95 : ALLIANCE_BREAK_EVEN)) continue;
+          if (cost >= ask * (direct ? 0.95 : ALLIANCE_BREAK_EVEN)) continue;
           let nearby = 0;
           for (const [price, quantity] of levels) {
             if (price > min * 1.05) break;
             nearby += quantity;
           }
           targets[faction].set(id, { kind, ask, nearby });
+          const versions = new Map(FACTIONS.flatMap((name) => books[name].get(id)?.versions ?? []).map(([variant]) => [variant, 0]));
+          if (versions.size === 1 && versions.has('')) continue;
+          for (const name of ['alliance', 'horde'])
+            for (const [variant, count] of books[name].get(id)?.versions ?? []) versions.set(variant, versions.get(variant) + count);
+          merged.set(id, { versions: versions.size, chartVariant: [...versions].sort(([, a], [, b]) => b - a)[0][0],
+            books: Object.fromEntries(FACTIONS.map((name) => [name, books[name].get(id)])) });
         }
       }
     }
@@ -338,7 +351,7 @@ export class MarketCollector extends DurableObject {
     for (const faction of ['alliance', 'horde']) {
       const usual = faction === 'alliance' ? allianceUsual : hordeUsual;
       for (const [id, { kind, ask, nearby }] of targets[faction]) {
-        const evidence = priceEvidence(data[kind][faction].items.get(id) ?? [], ask, usual?.prices.get(id + ':'), nearby);
+        const evidence = priceEvidence(data[kind][faction].items.get(id) ?? [], ask, kind === 'item' ? usual?.origins.get(id) : usual?.prices.get(id + ':'), nearby);
         if (faction === 'horde') {
           const activity = data[kind].neutral.items.get(id) ?? [];
           evidence.neutralUnits = activity.reduce((sum, level) => sum + level[3], 0);
@@ -347,31 +360,37 @@ export class MarketCollector extends DurableObject {
         rows.get(id)[faction] = evidence;
       }
     }
-    return { header: { version: 1, ...header('commodity'), items: header('item') }, rows };
+    return { header: { version: 1, ...header('commodity'), items: header('item') }, rows, merged };
   }
 
   // Median of daily medians from the preceding 14 complete UTC days, cached by house.
   async usualPrices(source, house) {
     const today = Math.floor(source / DAY), from = today - USUAL_PRICE_DAYS, to = today - 1;
     if (this.usualCache?.[house]?.from === from) return this.usualCache[house].value;
-    const lists = new Map();
+    const lists = new Map(), originLists = new Map();
     let coveredDays = 0, complete = true;
     for (let d = from; d <= to; d++) {
       const blob = await this.env.BOOKS.getByName('forever-us-pvp/' + d).usualPrices(house, d).catch(() => { complete = false; return null; });
       if (!blob) continue;
       coveredDays++;
+      const cheapest = new Map(); // Across origins, from each version's median for the day.
       for (const [itemId, variant, price] of JSON.parse(inflateSync(blob).toString())) {
         const key = itemId + ':' + variant;
         const list = lists.get(key);
         if (list) list.push(price); else lists.set(key, [price]);
+        if (isOriginVersion(variant)) cheapest.set(itemId, Math.min(price, cheapest.get(itemId) ?? Infinity));
+      }
+      for (const [itemId, price] of cheapest) {
+        const list = originLists.get(itemId);
+        if (list) list.push(price); else originLists.set(itemId, [price]);
       }
     }
-    const prices = new Map();
-    for (const [key, list] of lists) {
+    const medians = (entries) => new Map([...entries].map(([key, list]) => {
       list.sort((a, b) => a - b);
-      prices.set(key, { price: list[Math.floor((list.length - 1) / 2)], days: list.length });
-    }
-    const value = { header: { version: 1, house, fromDay: from, toDay: to, days: USUAL_PRICE_DAYS, coveredDays }, prices };
+      return [key, { price: list[Math.floor((list.length - 1) / 2)], days: list.length }];
+    }));
+    const prices = medians(lists), origins = medians(originLists);
+    const value = { header: { version: 1, house, fromDay: from, toDay: to, days: USUAL_PRICE_DAYS, coveredDays }, prices, origins };
     if (complete) (this.usualCache ??= {})[house] = { from, value };
     return value;
   }
@@ -448,6 +467,23 @@ export class MarketCollector extends DurableObject {
     }
     return { version: SPREAD_PERSISTENCE_VERSION, routes };
   }
+}
+
+// One row for an item's origins together, for the sales comparison only. The original tables
+// keep a row per version. The chart opens on the version with the most stock.
+function mergedRow({ quotes, variant, key, ...item }, support, hordeSales, usual) {
+  const { versions, chartVariant, books } = support.merged.get(item.id);
+  const quote = (faction, depth) => { // A house with no listings has an empty book.
+    const { chart, depth: book } = books[faction] ?? { chart: [item.id, '', null, 0], depth: [0, 0, []] };
+    return quoteFor(chart, book, depth);
+  };
+  const horde = quote('horde', false), ceiling = horde.p5Buyout ? ALLIANCE_BREAK_EVEN * horde.p5Buyout : 0;
+  const alliance = quote('alliance', ceiling), estimate = horde.p5Buyout ? hordeSales.get(item.id) : null;
+  return { ...item, key: item.id + ':*', variant: '', versions, chartVariant, support: support.rows.get(item.id),
+    quotes: { alliance, horde, neutral: quote('neutral', true) },
+    ...(estimate ? { hordeSales: alliance.priceLevels?.length && hordeSales.soldLevels
+      ? { ...estimate, soldLevels: hordeSales.soldLevels(item.id, alliance.minBuyout / ALLIANCE_BREAK_EVEN) } : estimate } : {}),
+    ...(usual?.origins.has(item.id) ? { hordeUsual: usual.origins.get(item.id) } : {}) };
 }
 
 // depth: true for every level, a price ceiling for levels below it, or false for none.
@@ -532,6 +568,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
 
   const encoder = new TextEncoder(), views = new SnapshotViews();
   let shard = 0, rows = 0, count = 0, unknownCount = 0, viewText;
+  const mergedRows = [];
   const source = new ReadableStream({
     start(controller) {
       controller.enqueue(encoder.encode(snapshotPrefix(persistence) + JSON.stringify(header).slice(1, -1) + ',"rows":['));
@@ -551,8 +588,14 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
           }) };
         }
         const batch = mergeRows({ items: catalogBuckets[shard++] }, bucket);
+        const combined = new Set();
         for (const row of batch) {
-          if (!row.variant && support?.rows.has(row.id)) row.support = support.rows.get(row.id);
+          if (!support?.merged.has(row.id) || combined.has(row.id)) continue;
+          combined.add(row.id);
+          mergedRows.push(mergedRow(row, support, hordeSales, usual));
+        }
+        for (const row of batch) {
+          if (!row.variant && support?.rows.has(row.id) && !support.merged.has(row.id)) row.support = support.rows.get(row.id);
           // Only rows with a Horde price can be scored.
           const estimate = row.quotes.horde?.p5Buyout ? hordeSales.get(row.id) : null;
           if (estimate) row.hordeSales = estimate;
@@ -578,8 +621,8 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
       };
       const warnings = [...catalog.warnings];
       if (unknownCount) warnings.push(`${unknownCount} auctioned items have no Forever catalog record. Search them by item ID under Unknown.`);
-      viewText = views.finish({ ...header, catalog: info, warnings, spreadPersistence: persistence ?? undefined });
-      controller.enqueue(encoder.encode('],"catalog":' + JSON.stringify(info) + ',"warnings":' + JSON.stringify(warnings) + '}}'));
+      viewText = views.finish({ ...header, catalog: info, warnings, spreadPersistence: persistence ?? undefined, ...(support ? { mergedRows } : {}) });
+      controller.enqueue(encoder.encode(']' + (support ? ',"mergedRows":' + JSON.stringify(mergedRows) : '') + ',"catalog":' + JSON.stringify(info) + ',"warnings":' + JSON.stringify(warnings) + '}}'));
       controller.close();
     }
   });

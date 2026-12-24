@@ -14,3 +14,24 @@ export function mergeLevels(ladders) {
   }
   return [...levels.values()].sort(([a], [b]) => a - b);
 }
+
+// One book per item from a shard's chart and depth rows: its versions, and a combined
+// [id, '', minimum buyout, buyout units] and [units, bid-only auctions, levels].
+export function originBooks(chart, depth) {
+  const books = new Map();
+  for (const [i, [id, variant, min, units]] of chart.entries()) {
+    if (!isOriginVersion(variant)) continue;
+    if (!books.has(id)) books.set(id, { versions: [], entries: [] });
+    const book = books.get(id);
+    book.versions.push([variant, units]);
+    book.entries.push([min, units, depth[i]]);
+  }
+  for (const [id, book] of books) {
+    const { entries } = book, sum = (pick) => entries.reduce((total, entry) => total + pick(entry), 0);
+    const asks = entries.map(([min]) => min).filter((min) => min !== null);
+    book.chart = [id, '', asks.length ? Math.min(...asks) : null, sum(([, units]) => units)];
+    book.depth = [sum(([, , [units]]) => units), sum(([, , [, bidOnly]]) => bidOnly), mergeLevels(entries.map(([, , [, , levels]]) => levels))];
+    delete book.entries;
+  }
+  return books;
+}

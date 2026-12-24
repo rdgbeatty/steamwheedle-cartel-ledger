@@ -1,6 +1,6 @@
 # Expanding the sales comparison beyond commodities · Dec 23, 2026
 
-**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1–4 below are done, in [ADR 23](adr/23-sealed-days.md) and [ADR 25](adr/25-item-comparison.md). Merged origins and suffix gear remain. When this plan was written the experimental [comparison](../README.md#comparing-prices-with-sales) covered commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
+**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1–5 below are done, in [ADR 23](adr/23-sealed-days.md), [ADR 25](adr/25-item-comparison.md) and [ADR 27](adr/27-merged-origins.md). Suffix gear remains. When this plan was written the experimental [comparison](../README.md#comparing-prices-with-sales) covered commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
 
 **AI recommendation.** Add items in three groups, easiest first. Start recording random-suffix sales now, because that history cannot be rebuilt later.
 
@@ -78,3 +78,14 @@ Replayed 2,094 single-version items on both routes every four hours from Dec 17 
 - **An Alliance exit at 1.5 times the usual price or more covered 23%** of 43 batches. The panel already labels these as increases.
 
 The looks overlap, so the same item repeats often: 204 items toward Neutral and 158 toward Alliance. The rule was chosen on this sample and has not been tested on later days. Single-version status and the commodity list come from Dec 23. Usual prices used the days downloaded, from Dec 11. Results describe the market and cannot show that a particular post would sell. Missed last-bucket sales remain unmeasured, so item sales are likely understated.
+
+## Replay of merged origins
+
+After the [origin check](adr/26-origin-check.md), replayed 2,556 more items the same way, at the same 32 times and with the rule already chosen above. 1,675 were listed from several origins and 881 in one non-plain version. Each item's origins were read as one book.
+
+| Route | Batches per look | Items | Covered | Nothing sold | Repeat | Price held | Filled | Profit per look |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Alliance → Neutral | 40.2 | 147 | 51% | 24% | 52% | 73% | 61% | 19.9g |
+| Neutral → Alliance | 25.6 | 227 | 57% | 35% | 36% | 69% | 54% | 13.3g |
+
+These results come from items the rule was not tuned on, though from the same days. Batches of 1g or more did worse, covering 36% toward Neutral and 45% toward Alliance. Recipes supply 60% of the proposed profit toward Neutral. The profit figures assume each route's batches could all be posted, and the looks overlap.
