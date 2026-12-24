@@ -1,4 +1,3 @@
-import { JSONParser, TokenType } from '@streamparser/json';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -17,45 +16,77 @@ const MAX_VALUE = 256 * 1024;
 const CHUNK = 32 * 1024;
 const MAX_UNCOMPRESSED_BLOCK = 8 * 1024 * 1024;
 
-async function readAuctions(response, byteLimit, house, add) {
+const QUOTE = 34, BACKSLASH = 92, COMMA = 44, OPEN_ARRAY = 91, CLOSE_ARRAY = 93, OPEN_OBJECT = 123, CLOSE_OBJECT = 125;
+
+// Reads a feed without holding it in memory. A byte scan finds where listings end, and
+// JSON.parse reads each run of whole listings. Everything outside the auctions array is
+// kept as the envelope and parsed last, so the two together validate the whole document.
+export async function readAuctions(response, byteLimit, house, add) {
   const reader = response.body?.getReader();
   if (!reader) throw new ApiError('Missing auction response body.');
-  const parser = new JSONParser({ paths: ['$.id', '$.name', '$.auctions.*'], keepStack: false });
-  let depth = 0, start = 0, length = 0, lastToken = 0, inValue = false;
-  let auctions = false, id, name, previous, key;
-  parser.onToken = ({ token, value, offset }) => {
-    lastToken = offset;
-    if (depth === 0 && token !== TokenType.LEFT_BRACE) throw new Error('Expected a house object.');
-    if (depth === 1) {
-      if (inValue) {
-        if (key === 'auctions') {
-          if (auctions || token !== TokenType.LEFT_BRACKET) throw new Error('Expected one auctions array.');
-          auctions = true;
-        }
-        inValue = false;
-      } else if (token === TokenType.COLON) {
-        key = previous;
-        inValue = true;
-      }
-      previous = value;
-    }
-    if (token === TokenType.LEFT_BRACE || token === TokenType.LEFT_BRACKET) {
-      if (depth++ <= 2) start = offset;
-      if (depth > 48) throw new Error('Auction JSON is too deeply nested.');
-    }
-    if (token === TokenType.RIGHT_BRACE || token === TokenType.RIGHT_BRACKET) depth--;
-    if (offset - start > MAX_VALUE && depth >= 3) throw new Error('An auction entry is too large.');
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const envelope = [], pending = []; // Copied bytes from earlier chunks.
+  let envelopeBytes = 0, pendingBytes = 0, length = 0;
+  let depth = 0, inString = false, escaped = false, inAuctions = false, auctions = false, listings = 0;
+  const text = (parts) => decoder.decode(parts.length === 1 ? parts[0] : Buffer.concat(parts));
+  const keepEnvelope = (bytes) => {
+    envelopeBytes += bytes.length;
+    if (envelopeBytes > MAX_VALUE) throw new Error('The feed has too much data outside its listings.');
+    envelope.push(bytes);
   };
-  parser.onValue = ({ key, value, parent, stack }) => {
-    if (stack.length === 2) {
-      if (!Array.isArray(parent)) throw new Error('Expected an auctions array.');
-      add(value);
-    } else if (key === 'id') {
-      if (id !== undefined || value !== house) throw new Error('Unexpected auction house.');
-      id = value;
-    } else if (key === 'name') {
-      name = value;
+  const parseListings = (bytes, last) => {
+    const batch = text([...pending, bytes]);
+    pending.length = pendingBytes = 0;
+    // An empty array has no listings. A blank run anywhere else is a stray comma.
+    if (!batch.trim()) {
+      if (last && !listings) return;
+      throw new Error('Expected a listing.');
     }
+    for (const row of JSON.parse('[' + batch + ']')) {
+      listings++;
+      add(row);
+    }
+  };
+  const scan = (chunk) => {
+    let start = 0, comma = -1; // Where unread bytes begin, and the last comma between listings.
+    for (let i = 0; i < chunk.length; i++) {
+      const byte = chunk[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (byte === BACKSLASH) escaped = true;
+        else if (byte === QUOTE) inString = false;
+      } else if (byte === QUOTE) inString = true;
+      else if (byte === COMMA) {
+        if (inAuctions && depth === 2) comma = i;
+      } else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
+        if (depth === 0 && byte !== OPEN_OBJECT) throw new Error('Expected a house object.');
+        if (++depth > 48) throw new Error('Auction JSON is too deeply nested.');
+        if (depth === 2 && byte === OPEN_ARRAY) {
+          keepEnvelope(chunk.slice(start, i + 1));
+          start = i + 1;
+          if (/"auctions"\s*:\s*\[$/.test(text(envelope))) {
+            if (auctions) throw new Error('Expected one auctions array.');
+            auctions = inAuctions = true;
+          }
+        }
+      } else if (byte === CLOSE_ARRAY || byte === CLOSE_OBJECT) {
+        if (inAuctions && depth === 2) {
+          parseListings(chunk.subarray(start, i), true);
+          start = i;
+          comma = -1;
+          inAuctions = false;
+        }
+        if (--depth < 0) throw new Error('Unexpected end of an object.');
+      }
+    }
+    if (!inAuctions) return keepEnvelope(chunk.slice(start));
+    if (comma >= 0) {
+      parseListings(chunk.subarray(start, comma), false);
+      start = comma + 1;
+    }
+    pendingBytes += chunk.length - start;
+    if (pendingBytes > MAX_VALUE) throw new Error('An auction entry is too large.');
+    pending.push(chunk.slice(start));
   };
   try {
     while (true) {
@@ -64,13 +95,14 @@ async function readAuctions(response, byteLimit, house, add) {
       for (let offset = 0; offset < value.length; offset += CHUNK) {
         const chunk = value.subarray(offset, offset + CHUNK);
         length += chunk.length;
-        if (length > byteLimit || length - lastToken > MAX_VALUE + CHUNK)
-          throw new ApiError('Auction feed exceeded the input size limit.');
-        parser.write(chunk);
+        if (length > byteLimit) throw new ApiError('Auction feed exceeded the input size limit.');
+        scan(chunk);
       }
     }
-    if (!parser.isEnded) parser.end();
-    if (!auctions && (id !== house || typeof name !== 'string')) throw new Error('Missing auction listings.');
+    const header = inAuctions ? null : JSON.parse(text(envelope));
+    if (!header || Object.hasOwn(header, 'auctions') !== auctions) throw new Error('Expected an auctions array.');
+    if (Object.hasOwn(header, 'id') && header.id !== house) throw new Error('Unexpected auction house.');
+    if (!auctions && (header.id !== house || typeof header.name !== 'string')) throw new Error('Missing auction listings.');
     return true;
   } catch (error) {
     await reader.cancel().catch(() => {});

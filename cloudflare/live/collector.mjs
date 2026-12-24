@@ -367,29 +367,33 @@ export class MarketCollector extends DurableObject {
   async usualPrices(source, house) {
     const today = Math.floor(source / DAY), from = today - USUAL_PRICE_DAYS, to = today - 1;
     if (this.usualCache?.[house]?.from === from) return this.usualCache[house].value;
-    const lists = new Map(), originLists = new Map();
+    const items = new Map(); // By item, then version. A text key per entry costs far more CPU.
     let coveredDays = 0, complete = true;
     for (let d = from; d <= to; d++) {
       const blob = await this.env.BOOKS.getByName('forever-us-pvp/' + d).usualPrices(house, d).catch(() => { complete = false; return null; });
       if (!blob) continue;
       coveredDays++;
-      const cheapest = new Map(); // Across origins, from each version's median for the day.
       for (const [itemId, variant, price] of JSON.parse(inflateSync(blob).toString())) {
-        const key = itemId + ':' + variant;
-        const list = lists.get(key);
-        if (list) list.push(price); else lists.set(key, [price]);
-        if (isOriginVersion(variant)) cheapest.set(itemId, Math.min(price, cheapest.get(itemId) ?? Infinity));
-      }
-      for (const [itemId, price] of cheapest) {
-        const list = originLists.get(itemId);
-        if (list) list.push(price); else originLists.set(itemId, [price]);
+        let item = items.get(itemId);
+        if (!item) items.set(itemId, item = { versions: new Map(), origins: [], day: 0 });
+        let version = item.versions.get(variant);
+        if (!version) item.versions.set(variant, version = { list: [], origin: isOriginVersion(variant) });
+        version.list.push(price);
+        if (!version.origin) continue;
+        // Across origins, the cheapest version's median for the day.
+        if (item.day !== d) { item.day = d; item.origins.push(price); }
+        else if (price < item.origins.at(-1)) item.origins[item.origins.length - 1] = price;
       }
     }
-    const medians = (entries) => new Map([...entries].map(([key, list]) => {
+    const median = (list) => {
       list.sort((a, b) => a - b);
-      return [key, { price: list[Math.floor((list.length - 1) / 2)], days: list.length }];
-    }));
-    const prices = medians(lists), origins = medians(originLists);
+      return { price: list[Math.floor((list.length - 1) / 2)], days: list.length };
+    };
+    const prices = new Map(), origins = new Map();
+    for (const [itemId, item] of items) {
+      for (const [variant, { list }] of item.versions) prices.set(itemId + ':' + variant, median(list));
+      if (item.origins.length) origins.set(itemId, median(item.origins));
+    }
     const value = { header: { version: 1, house, fromDay: from, toDay: to, days: USUAL_PRICE_DAYS, coveredDays }, prices, origins };
     if (complete) (this.usualCache ??= {})[house] = { from, value };
     return value;
