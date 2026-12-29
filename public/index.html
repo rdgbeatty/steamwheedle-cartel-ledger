@@ -204,9 +204,9 @@
             <th aria-sort="ascending"><button class="browser-sort" data-browser-sort="name">Item <span>↕</span></button></th>
             <th><button class="browser-sort" data-browser-sort="category">Category <span>↕</span></button></th>
             <th class="numeric"><button class="browser-sort" data-browser-sort="alliance">Alliance price <span>↕</span></button></th>
-            <th class="numeric"><button class="browser-sort" data-browser-sort="allianceUnits">Alliance stock / offers <span>↕</span></button></th>
+            <th class="numeric"><button class="browser-sort" data-browser-sort="allianceSales">Alliance est. sales · 7d <span>↕</span></button></th>
             <th class="numeric"><button class="browser-sort" data-browser-sort="horde">Horde price <span>↕</span></button></th>
-            <th class="numeric"><button class="browser-sort" data-browser-sort="hordeUnits">Horde stock / offers <span>↕</span></button></th>
+            <th class="numeric"><button class="browser-sort" data-browser-sort="hordeSales">Horde est. sales · 7d <span>↕</span></button></th>
             <th class="numeric"><button class="browser-sort" data-browser-sort="neutral">Neutral price <span>↕</span></button></th>
             <th class="numeric"><button class="browser-sort" data-browser-sort="neutralUnits">Neutral stock / offers <span>↕</span></button></th>
           </tr></thead>
@@ -214,6 +214,7 @@
         </table>
         <div id="browser-empty" class="empty"></div>
       </div>
+      <div id="browser-sales-tip" role="tooltip" hidden></div>
       <nav class="pagination" aria-label="Data browser results"><button id="browser-prev">← Previous</button><span id="browser-page" class="fine" aria-live="polite"></span><button id="browser-next">Next →</button></nav>
     </section>
 
@@ -224,7 +225,7 @@
           <p><strong>Margin</strong> is the maximum profit per unit after both fees divided by the gross neutral sale price at the trade ceiling.</p>
           <p><strong>Filter low volume</strong> starts enabled, requiring 1,000 units on both faction markets. Change the threshold and both/either matching in Trade filters. Unchecking it removes the volume minimum while retaining the profit filters and score multiplier. The score uses the smaller faction volume. Listed stock measures supply. Each score shows its basis.</p></div>
           <p id="resale-metrics" class="table-note">Profit sums the neutral price levels that stay profitable at the adjusted Alliance target after the 5% sale fee, lost deposits and exact buyout costs. The model assumes all purchased units sell and their successful deposit returns. Fees and deposits are proportional and ignore per-post minimums and rounding. Click ⓘ to inspect quantities and costs. Profit is shown in gold with 3 significant figures. Sorting uses full values.</p>
-          <p id="browser-metrics" class="table-note" hidden>Prices are buyouts per item. Weighted medians use buyout quantities. Stock and offer counts describe listed supply; bid-only offers are counted separately and excluded from buyout prices and stock. Uncheck “Only listed items” to include catalog items with no current listings. Unavailable means a market could not be read; Not listed means it was read successfully with no buyout. Missing item metadata appears as Item #ID / Unknown.</p>
+          <p id="browser-metrics" class="table-note" hidden>Prices are buyouts per item. Weighted medians use buyout quantities. Alliance and Horde sales estimate units sold across all variants during covered hours of the last 7 days. Hover over, focus or tap the info button for the breakdown. Unknown means no estimate is available. Neutral stock and offers describe listed supply. Bid-only offers are counted separately and excluded from buyout prices and stock. Uncheck “Only listed items” to include catalog items with no current listings. Unavailable means a market could not be read. Not listed means it was read successfully with no buyout. Missing item metadata appears as Item #ID / Unknown.</p>
           <p id="catalog-coverage" class="fine"></p>
         </details>
 

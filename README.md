@@ -6,7 +6,9 @@ Use **Refresh** to check for the latest published snapshot. Expand **Last collec
 
 ## Data browser and category filters
 
-**Data browser**, the third data tab, shows item names/IDs and categories, then prices, buyout stock and offer counts for **Alliance, Horde and neutral**. It applies no trade analysis, fees, profit thresholds or volume gates. Choose minimum or quantity-weighted median buyout, search by name, ID or category, and click column headings to sort. Unavailable markets, bid-only listings and confirmed stockouts are distinguished.
+**Data browser**, the third data tab, shows prices for all three markets, seven-day estimated sales for **Alliance and Horde**, and stock and offers for **neutral**. Sales count units across all variants of a base item during covered hours. A zero means no sales were recorded in those hours. Unknown means coverage is missing. Hover over, focus or tap the info button beside a total to see the [sales breakdown](docs/adr/29-browser-sales.md).
+
+The browser applies no trade analysis, fees, profit thresholds or volume gates. Choose minimum or quantity-weighted median buyout, search by name, ID or category, and click column headings to sort. Unavailable markets, bid-only listings and confirmed stockouts are distinguished.
 
 **Only listed items** is checked initially and includes bid-only listings. Uncheck it to browse every catalog item, including items absent from the current auction books. Equipment variants remain separate; hover the item name for the API's variant details. Items absent from static search remain visible by ID in **Unknown** instead of being silently discarded. They cannot be assigned a reliable name/category from auction data alone.
 

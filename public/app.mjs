@@ -596,7 +596,96 @@ function renderResale() {
   for (const button of document.querySelectorAll('.resale-sort')) button.closest('th').setAttribute('aria-sort', button.dataset.resaleSort === resaleSort.key ? resaleSort.direction === 1 ? 'ascending' : 'descending' : 'none');
 }
 
+const salesTip = $('browser-sales-tip');
+let salesTrigger = null;
+
+function hideSalesTip() {
+  salesTip.hidden = true;
+  salesTrigger?.removeAttribute('aria-describedby');
+  salesTrigger = null;
+}
+
+function showSalesTip(button, faction, sale) {
+  if (salesTrigger === button) return;
+  hideSalesTip();
+  salesTrigger = button;
+  button.setAttribute('aria-describedby', 'browser-sales-tip');
+  const line = (label, units, style) => {
+    const row = node('div', undefined, style);
+    row.append(node('span', label), node('strong', count.format(units ?? 0)));
+    salesTip.append(row);
+  };
+  const hours = count.format(sale.idHours + sale.archiveHours);
+  salesTip.replaceChildren(node('strong', titles[faction] + ' · Estimated units sold'),
+    node('p', `All variants · ${hours} h covered in 7 days`));
+  if (sale.idHours) {
+    line('Auction ID sales without flags', sale.unflagged);
+    line('Possible reposts', sale.repost);
+    if (sale.commodity) {
+      line('Possible expirations', (sale.atFloor ?? 0) + (sale.belowFloor ?? 0) + (sale.noFloor ?? 0));
+      line('At the price floor', sale.atFloor, 'subset');
+      line('Below the floor', sale.belowFloor, 'subset');
+      line('No floor observed', sale.noFloor, 'subset');
+    }
+    if (sale.untagged) line('Earlier sales without tags', sale.untagged);
+  }
+  if (sale.archiveHours) line('Inferred from archived prices', sale.archive);
+  line('Estimated sales', sale.sold, 'total');
+  salesTip.append(node('p', 'Excluded from sales', 'excluded'));
+  line('Relisted (upper bound)', sale.relisted);
+  line('Expired or removed', sale.expired);
+  if (sale.expiredMaybeSold) line('Of those, possibly sold', sale.expiredMaybeSold, 'subset');
+  const note = sale.commodity && sale.idHours ? 'The floor is the cheapest price where a listing stayed intact. ' : '';
+  salesTip.append(node('p', note + 'Sales are lower-bound estimates.'));
+
+  salesTip.hidden = false;
+  placeSalesTip();
+}
+
+function placeSalesTip() {
+  const rect = salesTrigger.getBoundingClientRect();
+  if (rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) return hideSalesTip();
+  const left = (rect.left + rect.right - salesTip.offsetWidth) / 2;
+  const below = innerHeight - rect.bottom;
+  salesTip.style.maxHeight = Math.max(rect.top, below) - 8 + 'px';
+  const top = below >= rect.top ? rect.bottom : rect.top - salesTip.offsetHeight;
+  salesTip.style.left = Math.max(8, Math.min(left, innerWidth - salesTip.offsetWidth - 8)) + 'px';
+  salesTip.style.top = Math.max(8, top) + 'px';
+}
+
+salesTip.addEventListener('mouseleave', event => {
+  if (!salesTrigger?.contains(event.relatedTarget)) hideSalesTip();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') hideSalesTip(); });
+document.addEventListener('pointerdown', event => {
+  if (salesTrigger && !salesTrigger.contains(event.target) && !salesTip.contains(event.target)) hideSalesTip();
+});
+document.addEventListener('scroll', event => {
+  if (!salesTrigger || event.target === salesTip) return;
+  if (salesTrigger.matches(':hover, :focus-visible')) placeSalesTip();
+  else hideSalesTip();
+}, true);
+
+function browserSalesCell(row, faction) {
+  const sale = row.sales[faction], cell = node('td', undefined, 'numeric browser-sales');
+  if (!sale) { cell.append(node('span', 'Unknown', 'muted')); return cell; }
+  const button = node('button', undefined, 'profit-info');
+  button.append(node('span', 'i'));
+  button.setAttribute('aria-label', `${titles[faction]} estimated sales breakdown for ${row.name}`);
+  const show = () => showSalesTip(button, faction, sale);
+  button.addEventListener('mouseenter', show);
+  button.addEventListener('focus', show);
+  button.addEventListener('click', show);
+  button.addEventListener('blur', () => { if (salesTrigger === button) hideSalesTip(); });
+  button.addEventListener('mouseleave', event => {
+    if (!salesTip.contains(event.relatedTarget)) hideSalesTip();
+  });
+  cell.append(node('strong', count.format(sale.sold), 'quantity-value'), button);
+  return cell;
+}
+
 function renderBrowser() {
+  hideSalesTip();
   const basis = $('browser-basis').value, query = $('browser-search').value;
   const listedOnly = $('browser-listed').checked;
   const candidates = (market?.rows ?? []).filter((row) => categoryFilters.browser.matches(row) && matchesItemQuery(row, query) &&
@@ -615,7 +704,7 @@ function renderBrowser() {
       if (!quote) cell.append(node('span', 'Unavailable', 'muted'));
       else if (quote[basis] === null || quote[basis] === undefined) cell.append(node('span', quote.bidOnlyAuctions ? 'Bid only' : 'Not listed', 'muted'));
       else cell.append(money(quote[basis]));
-      tr.append(cell, stockCell(quote));
+      tr.append(cell, faction === 'neutral' ? stockCell(quote) : browserSalesCell(row, faction));
     }
     return tr;
   }));

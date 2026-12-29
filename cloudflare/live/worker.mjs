@@ -306,11 +306,17 @@ export class BookDay extends DurableObject {
   // summed per method as levels[method][itemId][price] for the sales-at-price rule.
   async salesTotals(house, from, to, archiveUntil, floors = null) {
     const totals = { coverage: { id: [0, 0], archive: [0, 0] }, sold: { id: {}, archive: {}, kinds: {} }, intervals: { id: 0, archive: 0 },
-      levels: { id: {}, archive: {} } };
+      levels: { id: {}, archive: {} }, breakdown: {} };
     const addItems = (method, items) => {
       const sold = totals.sold[method];
       const levels = totals.levels[method];
-      for (const [itemId, commodity, units, , priced] of items) {
+      for (const [itemId, commodity, units, expired, priced, relisted, tags] of items) {
+        // Keep archive sales separate. Older ID estimates without tags have unknown ambiguity.
+        const counts = totals.breakdown[itemId] ??= [0, 0, 0, ...AMBIGUITY_TAGS.map(() => 0)];
+        counts[0] += expired;
+        counts[1] += relisted;
+        if (method === 'id' && !tags) counts[2] += units;
+        if (tags) for (let i = 0; i < tags.length; i++) counts[3 + i] += tags[i];
         if (units) sold[itemId] = (sold[itemId] ?? 0) + units;
         if (commodity) totals.sold.kinds[itemId] = 1;
         const floor = floors?.[itemId];

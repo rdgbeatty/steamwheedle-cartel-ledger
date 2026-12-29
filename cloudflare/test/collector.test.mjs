@@ -201,6 +201,7 @@ test('Workers replay streams books, commits history and preserves the last good 
   assert.equal(listed.headers.get('access-control-allow-origin'), 'https://rdgbeatty.github.io');
   const { market } = await listed.json();
   assert.equal(marketRows(market).length, snapshot.rows.length);
+  assert.deepEqual(marketRows(market)[0].sales, { alliance: null, horde: null });
   assert.equal((await fetch('/api/market', { headers: { 'if-none-match': listed.headers.get('etag') } })).status, 304);
 
   const hour = Math.floor(source / HOUR);
@@ -336,6 +337,15 @@ test('Workers replay streams books, commits history and preserves the last good 
   // The candidate row carries sold levels at or above 100 ÷ 0.8075; it sold none.
   assert.deepEqual(rowFor(spreadKey).hordeSales, { perHour: 0, hours: 1, method: 'id', soldLevels: [] });
   assert.deepEqual(retried.snapshot.hordeSales.coveredHours, { id: [1, 1], archive: [0, 0] });
+  const browserRows = marketRows((await (await fetch('/api/market')).json()).market);
+  for (const faction of ['alliance', 'horde']) {
+    const sale = browserRows.find(row => row.id === commodity).sales[faction];
+    assert.equal(sale.sold, 15);
+    assert.equal(sale.idHours, 1);
+    assert.equal(sale.unflagged, 5);
+    assert.equal(sale.noFloor, 10);
+    assert.equal(browserRows.find(row => row.key === spreadKey).sales[faction].sold, 0);
+  }
   const salesHour = Math.floor(source / HOUR);
   const batches = (await expiry.list({ prefix: 'missing-v1-113-' })).keys;
   const latest = batches.find(({ name }) => name === 'missing-v1-113-' + (salesHour - 1));

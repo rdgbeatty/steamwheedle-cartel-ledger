@@ -173,8 +173,11 @@ export class MarketCollector extends DurableObject {
       const persistence = await this.spreadPersistence(houses, frames).catch(() => null);
       // Without estimates every row shows sales as unknown; the snapshot still publishes.
       const salesStarted = Date.now();
-      const saleRates = await this.hordeSales(Date.parse(houses.horde.observedAt), salesFloors(frames)).catch(() => null);
-      const salesRead = { ms: Date.now() - salesStarted, ok: !!saleRates, intervals: saleRates?.header.intervals };
+      const starts = new Map(), commodityIds = new Set(FACTIONS.flatMap(name => [...commodities[name]]));
+      const saleRates = await this.houseSales(houses.horde, starts, commodityIds, salesFloors(frames)).catch(() => null);
+      const alliance = await this.houseSales(houses.alliance, starts, commodityIds).catch(() => null);
+      const browserSales = { alliance: alliance?.browser, horde: saleRates?.browser };
+      const salesRead = { ms: Date.now() - salesStarted, ok: !!saleRates, alliance: !!alliance, intervals: saleRates?.header.intervals };
       // Without usual prices the page cannot apply the usual-price rule; the snapshot still publishes.
       const usualStarted = Date.now();
       const usual = await this.usualPrices(Date.parse(houses.horde.observedAt), SALES_HOUSE).catch(() => null);
@@ -182,7 +185,7 @@ export class MarketCollector extends DurableObject {
       const supportStarted = Date.now();
       const support = await this.supportInputs(houses, frames, commodities, usual).catch(() => null);
       const supportRead = { ms: Date.now() - supportStarted, ok: !!support };
-      const encode = (prefix, evidence) => encodeSnapshot(houses, frames, catalog, startedAt, prefix, saleRates, usual, evidence);
+      const encode = (prefix, evidence) => encodeSnapshot(houses, frames, catalog, startedAt, prefix, saleRates, usual, evidence, browserSales);
       // Drop optional evidence before sacrificing the existing persistence prefix.
       const { body, views, rows, retainedAt } = await encode(persistence, support).catch(async error => {
         if (support) {
@@ -414,20 +417,27 @@ export class MarketCollector extends DurableObject {
     return value;
   }
 
-  async hordeSales(source, floors = null) {
+  async houseSales({ id: house, observedAt }, starts, commodities, floors = null) {
+    const source = Date.parse(observedAt);
     const to = Math.floor(source / HOUR), from = to - SALES_LOOKBACK_HOURS + 1;
     const day = (d) => this.env.BOOKS.getByName('forever-us-pvp/' + d);
     const days = [];
     for (let d = Math.floor(from / 24); d <= Math.floor(to / 24); d++) days.push(d);
     let archiveUntil = Number.MAX_SAFE_INTEGER;
     for (const d of days) {
-      const start = (await day(d).classifierStarts())[SALES_HOUSE];
+      if (!starts.has(d)) starts.set(d, await day(d).classifierStarts());
+      const start = starts.get(d)[house];
       if (start !== undefined) archiveUntil = Math.min(archiveUntil, start);
     }
     const coverage = { id: [0, 0], archive: [0, 0] }, sold = { id: {}, archive: {}, kinds: {} }, intervals = { id: 0, archive: 0 };
-    const levels = { id: {}, archive: {} };
+    const levels = { id: {}, archive: {} }, breakdown = {};
     for (const d of days) {
-      const part = await day(d).salesTotals(SALES_HOUSE, from, to, archiveUntil, floors);
+      const part = await day(d).salesTotals(house, from, to, archiveUntil, floors);
+      for (const [id, counts] of Object.entries(part.breakdown)) {
+        const item = breakdown[id];
+        if (!item) breakdown[id] = counts;
+        else for (let i = 0; i < counts.length; i++) item[i] += counts[i];
+      }
       for (const method of ['id', 'archive']) {
         intervals[method] += part.intervals[method];
         part.coverage[method].forEach((ms, kind) => { coverage[method][kind] += ms; });
@@ -439,12 +449,12 @@ export class MarketCollector extends DurableObject {
       }
       Object.assign(sold.kinds, part.sold.kinds);
     }
-    const selection = await selectCommodities(null, this.env.EXPIRY, Object.values(US_PVP.houses));
-    const commodities = new Set(selection?.items ?? []);
     const hours = (method) => coverage[method].map((ms) => Math.round(ms / HOUR * 100) / 100);
+    const coveredHours = { id: hours('id'), archive: hours('archive') };
     return {
-      header: { version: 1, house: SALES_HOUSE, from, to, lookbackHours: SALES_LOOKBACK_HOURS, intervals,
-        coveredHours: { id: hours('id'), archive: hours('archive') } },
+      header: { version: 1, house, from, to, lookbackHours: SALES_LOOKBACK_HOURS, intervals, coveredHours },
+      browser: { coveredHours, commodities: [...new Set([...commodities, ...Object.keys(sold.kinds).map(Number)])],
+        id: sold.id, archive: sold.archive, breakdown },
       items: salesByItem({ coverage, sold, commodities, levels })
     };
   }
@@ -566,7 +576,7 @@ export function salesFloors(frames) {
   return floors;
 }
 
-export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null, sales = null, usual = null, support = null) {
+export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), persistence = null, sales = null, usual = null, support = null, browserSales = null) {
   const retainedAt = Math.min(Date.parse(catalog.retainedAt), ...Object.values(houses).map((h) => Date.parse(h.observedAt)));
   if (!(retainedAt > now - RETENTION)) throw Error('Cannot publish an expired market snapshot.');
   const header = {
@@ -640,7 +650,7 @@ export async function encodeSnapshot(houses, frames, catalog, now = Date.now(), 
       };
       const warnings = [...catalog.warnings];
       if (unknownCount) warnings.push(`${unknownCount} auctioned items have no Forever catalog record. Search them by item ID under Unknown.`);
-      viewText = views.finish({ ...header, catalog: info, warnings, spreadPersistence: persistence ?? undefined, ...(support ? { mergedRows } : {}) });
+      viewText = views.finish({ ...header, catalog: info, warnings, spreadPersistence: persistence ?? undefined, ...(support ? { mergedRows } : {}) }, browserSales);
       controller.enqueue(encoder.encode(']' + (support ? ',"mergedRows":' + JSON.stringify(mergedRows) : '') + ',"catalog":' + JSON.stringify(info) + ',"warnings":' + JSON.stringify(warnings) + '}}'));
       controller.close();
     }

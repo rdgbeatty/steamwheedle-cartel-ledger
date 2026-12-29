@@ -36,6 +36,8 @@ class Element {
   get firstChild() { return this.children[0]; }
   addEventListener(event, handler) { this.listeners[event] = handler; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  getBoundingClientRect() { return { left: 100, right: 120, top: 50, bottom: 70 }; }
   closest(tag) { return this.tagName === tag ? this : this.parent?.closest(tag); }
   focus() { this.focused = true; }
   showModal() { this.open = true; }
@@ -49,7 +51,8 @@ class Element {
 
 let uiRun = 0;
 async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, marketFixture, session = new Map() } = {}, run) {
-  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage'].map((key) => [key, globalThis[key]]));
+  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage', 'innerWidth', 'innerHeight'].map((key) => [key, globalThis[key]]));
+  globalThis.innerWidth = 1200; globalThis.innerHeight = 800;
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
   Date.now = () => clock;
@@ -459,7 +462,7 @@ test('the spike rule dropdown applies the usual price and sales at price, and fl
   });
 });
 
-test('data browser has independent checkbox categories, raw stock, prices and no trade gates', async () => {
+test('data browser has independent checkbox categories, neutral stock, prices and no trade gates', async () => {
   const snapshot = marketSnapshotFixture();
   const sword = snapshot.rows.find(row => row.category === 'Weapon');
   sword.quotes.horde = null;
@@ -484,6 +487,8 @@ test('data browser has independent checkbox categories, raw stock, prices and no
     assert.equal(elements['resale-metrics'].hidden, true);
     assert.equal(elements['browser-rows'].children.length, 13);
     assert.equal(elements['browser-rows'].children[0].children.length, 8);
+    // Older market downloads omit sales entirely.
+    assert.equal(elements['browser-rows'].children[0].children[3].textContent, 'Unknown');
     assert.equal(elements['browser-rows'].textContent.includes('Expected profit'), false);
     assert.match(elements['browser-rows'].textContent, /Copper Bar/);
     assert.match(elements['browser-rows'].textContent, /Fine Scimitar.*Unavailable/);
@@ -515,6 +520,50 @@ test('data browser has independent checkbox categories, raw stock, prices and no
     await refreshSnapshot(legacy);
     assert.equal(elements['browser-scope-notice'].hidden, false);
     assert.match(elements['browser-scope-notice'].textContent, /older material catalog/);
+  });
+});
+
+test('browser sorts seven-day sales and explains included and excluded units without another request', async () => {
+  const initialSnapshot = marketSnapshotFixture();
+  const { market } = JSON.parse(snapshotViews(initialSnapshot).market);
+  market.sales = {
+    alliance: { coveredHours: { id: [0, 150], archive: [0, 10] }, commodities: [2770, 2771],
+      id: { 2770: 30 }, archive: { 2770: 5 }, breakdown: { 2770: [12, 6, 2, 3, 4, 5, 1, 0] } },
+    horde: { coveredHours: { id: [166, 165], archive: [0, 0] }, commodities: [2770, 2771],
+      id: { 4560: 9 }, archive: {}, breakdown: { 4560: [7, 1, 0, 0, 0, 0, 2, 7] } }
+  };
+  const marketFixture = () => new Response(JSON.stringify({ market }));
+  await withUI({ initialSnapshot, marketFixture }, async ({ elements, browserButtons, documentEvents, calls }) => {
+    await elements['browser-tab'].trigger();
+    const before = calls.length;
+    const sort = key => browserButtons.find(button => button.dataset.browserSort === key).trigger();
+    const rows = elements['browser-rows'], tip = elements['browser-sales-tip'];
+    await sort('allianceSales');
+    const first = rows.children[0].children;
+    assert.match(first[0].textContent, /Copper Ore/);
+    assert.equal(first[3].firstChild.textContent, '35');
+    assert.match(first[7].textContent, /offers/);
+    const info = first[3].children[1];
+    await info.trigger('mouseenter');
+    assert.equal(tip.hidden, false);
+    assert.match(tip.textContent, /Alliance.*160 h covered.*without flags15.*Possible reposts1.*Possible expirations12/);
+    assert.match(tip.textContent, /price floor3.*Below the floor4.*No floor observed5.*without tags2.*archived prices5/);
+    assert.match(tip.textContent, /Estimated sales35.*Excluded.*Relisted .*6.*Expired or removed12/);
+    await documentEvents.trigger('keydown', { key: 'Escape' });
+    assert.equal(tip.hidden, true);
+    await sort('allianceSales');
+    assert.match(rows.children[0].textContent, /Tin Ore/);
+    assert.equal(rows.children[0].children[3].firstChild.textContent, '0');
+    assert.equal(rows.children.at(-1).children[3].textContent, 'Unknown');
+    await sort('hordeSales');
+    assert.match(rows.children[0].textContent, /Fine Scimitar/);
+    const horde = rows.children[0].children[5].children[1];
+    await horde.trigger('focus');
+    assert.match(tip.textContent, /Horde.*without flags7.*Possible reposts2.*Estimated sales9.*possibly sold7/);
+    assert.doesNotMatch(tip.textContent, /floor/);
+    await horde.trigger('blur');
+    assert.equal(tip.hidden, true);
+    assert.equal(calls.length, before);
   });
 });
 

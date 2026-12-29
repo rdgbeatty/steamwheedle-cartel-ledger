@@ -61,6 +61,7 @@ export function listingCount(quote) {
 export function sortRows(rows, { key = 'imbalance', direction = -1 } = {}, basis = 'minBuyout') {
   const value = (row) => {
     if (['alliance', 'horde', 'neutral'].includes(key)) return row.quotes?.[key]?.[basis] ?? null;
+    if (key === 'allianceSales' || key === 'hordeSales') return row.sales?.[key.slice(0, -5)]?.sold ?? null;
     if (key.endsWith('Units')) return row.quotes?.[key.slice(0, -5)]?.buyoutUnits ?? null;
     if (key.endsWith('Listings')) return listingCount(row.quotes?.[key.slice(0, -8)]);
     if (key === 'neutralImbalance') return comparison(row, basis, 'neutral').imbalance;

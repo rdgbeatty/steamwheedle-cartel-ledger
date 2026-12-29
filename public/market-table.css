@@ -40,6 +40,17 @@ button.sort, button.resale-sort, button.browser-sort { padding: 12px 0; min-heig
 button.resale-sort, button.browser-sort { color: inherit; border: 0; background: none; border-radius: 0; font-size: 11px; width: 100%; text-align: inherit; }
 button.resale-sort span, button.browser-sort span { opacity: .5; margin-left: 6px; }
 .browser-table { min-width: 1100px; }
+.browser-sales { white-space: nowrap; }
+.browser-sales button { vertical-align: middle; }
+.browser-sales button span { display: block; width: 15px; border: 1px solid; border-radius: 50%; font: bold 12px/13px Georgia, serif; pointer-events: none; }
+#browser-sales-tip { position: fixed; z-index: 3; width: min(315px, 100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: 14px 16px; background: #202c2e; border: 1px solid #53605b; border-radius: 7px; box-shadow: 0 8px 24px #0006; font-size: 12px; line-height: 1.65; }
+#browser-sales-tip > strong { color: var(--gold); font-size: 13px; }
+#browser-sales-tip div { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+#browser-sales-tip .subset { padding-left: 14px; color: var(--muted); font-size: 11px; }
+#browser-sales-tip .total { color: var(--gold); font-weight: 600; margin-top: 5px; }
+#browser-sales-tip p { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
+#browser-sales-tip .excluded { margin: 8px 0 2px; border-top: 1px solid #425052; padding-top: 6px; }
+#browser-sales-tip p:last-child { margin: 10px 0 0; line-height: 1.45; }
 .browser-table :is(th, td):is(:nth-child(3), :nth-child(5), :nth-child(7)) { border-left: 1px solid var(--line); }
 .category-picker { align-self: center; font-size: 12px; }
 .category-picker summary { cursor: pointer; padding: 10px 0; color: var(--text); }
