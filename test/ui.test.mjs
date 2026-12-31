@@ -50,8 +50,8 @@ class Element {
 }
 
 let uiRun = 0;
-async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, marketFixture, session = new Map() } = {}, run) {
-  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage', 'innerWidth', 'innerHeight'].map((key) => [key, globalThis[key]]));
+async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, marketFixture, session = new Map(), local = new Map() } = {}, run) {
+  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage', 'localStorage', 'innerWidth', 'innerHeight'].map((key) => [key, globalThis[key]]));
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800;
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
@@ -61,6 +61,7 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFi
     Object.assign(elements[id], { max, value });
   }
   globalThis.sessionStorage = { getItem: (id) => session.get(id) ?? null, setItem: (id, value) => session.set(id, value) };
+  globalThis.localStorage = { getItem: (id) => local.get(id) ?? null, setItem: (id, value) => local.set(id, value), removeItem: (id) => local.delete(id) };
   elements['resale-min-volume'].value = '1000';
   elements['browser-basis'].value = 'minBuyout'; elements['browser-listed'].checked = true;
   elements['min-unit-profit'].value = '0'; elements['min-score'].value = '0'; elements['alliance-cheaper'].checked = true;
@@ -523,6 +524,91 @@ test('data browser has independent checkbox categories, neutral stock, prices an
   });
 });
 
+test('browser list search matches whole names across variants and respects the other filters', async () => {
+  const initialSnapshot = marketSnapshotFixture();
+  const sword = initialSnapshot.rows.find(row => row.name === 'Fine Scimitar');
+  initialSnapshot.rows.push({ ...sword, key: '4560:rare', variant: 'rare' },
+    { ...sword, id: 4561, key: '4561:', name: 'Tempered Fine Scimitar' },
+    { ...sword, id: 4562, key: '4562:', name: 'Unlisted Sword', quotes: {} });
+  await withUI({ initialSnapshot }, async ({ elements, chooseCategories, calls }) => {
+    await elements['browser-tab'].trigger();
+    const before = calls.length;
+    const mode = elements['browser-list-mode'], list = elements['browser-list'], search = elements['browser-search'];
+    const names = () => elements['browser-rows'].children.map(row => row.firstChild.firstChild.textContent);
+    assert.equal(elements['browser-list-panel'].hidden, true);
+    search.value = 'copper'; await search.trigger('input');
+    assert.deepEqual(names(), ['Copper Bar', 'Copper Ore']);
+    mode.checked = true; await mode.trigger('input');
+    assert.equal(search.hidden, true);
+    assert.equal(elements['browser-list-panel'].hidden, false);
+    list.value = '  fine SCIMITAR  \r\n\nCopper Ore\r\nFine Scimitar\nUnlisted Sword\n';
+    await list.trigger('input');
+    assert.deepEqual(names(), ['Copper Ore', 'Fine Scimitar', 'Fine Scimitar']);
+    assert.match(elements['browser-count'].textContent, /2 of 3 names shown\n3 listed item variants/);
+    elements['browser-listed'].checked = false; await elements['browser-listed'].trigger('input');
+    assert.deepEqual(names(), ['Copper Ore', 'Fine Scimitar', 'Fine Scimitar', 'Unlisted Sword']);
+    await chooseCategories('browser', ['Ores']);
+    assert.deepEqual(names(), ['Copper Ore']);
+    await chooseCategories('browser', 'all');
+    list.value = 'Copper\n2770\nOres\nHealing Potion\n.*'; await list.trigger('input');
+    assert.deepEqual(names(), []);
+    assert.equal(elements['browser-empty'].hidden, false);
+    list.value = ' \n\t'; await list.trigger('input');
+    assert.equal(names().length, initialSnapshot.rows.length);
+    list.value = 'Peacebloom'; await list.trigger('input');
+    mode.checked = false; await mode.trigger('input');
+    assert.deepEqual(names(), ['Copper Bar', 'Copper Ore']);
+    mode.checked = true; await mode.trigger('input');
+    assert.deepEqual(names(), ['Peacebloom']);
+    assert.equal(calls.length, before);
+  });
+});
+
+test('browser saves a list only on request and restores it independently of one-off searches', async () => {
+  const initialSnapshot = marketSnapshotFixture(), local = new Map();
+  const items = 'Silk Cloth\nIron Ore';
+  await withUI({ initialSnapshot, local }, async ({ elements }) => {
+    await elements['browser-tab'].trigger();
+    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
+    const list = elements['browser-list'];
+    list.value = items; await list.trigger('input');
+    assert.equal(local.size, 0);
+    await elements['browser-list-save'].trigger();
+    assert.deepEqual([...local.values()], [items]);
+    list.value = 'Peacebloom'; await list.trigger('input');
+    assert.equal(elements['browser-list-restore'].hidden, false);
+    await elements['browser-list-restore'].trigger();
+    assert.equal(list.value, items);
+    assert.match(elements['browser-rows'].textContent, /Iron Ore.*Silk Cloth/);
+    list.value = 'Tin Ore'; await list.trigger('input');
+    await elements['browser-list-save'].trigger();
+  });
+  await withUI({ initialSnapshot, local }, async ({ elements }) => {
+    await elements['browser-tab'].trigger();
+    assert.equal(elements['browser-rows'].children.length, initialSnapshot.rows.length);
+    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
+    assert.equal(elements['browser-list'].value, 'Tin Ore');
+    assert.equal(elements['browser-rows'].children.length, 1);
+    assert.equal(elements['browser-list-forget'].hidden, false);
+    await elements['browser-list-forget'].trigger();
+    assert.equal(local.size, 0);
+    assert.equal(elements['browser-list'].value, 'Tin Ore');
+  });
+});
+
+test('browser list searches work when local storage is blocked', async () => {
+  const blocked = () => { throw Error('Storage disabled'); };
+  await withUI({ initialSnapshot: marketSnapshotFixture(), local: { get: blocked, set: blocked } }, async ({ elements }) => {
+    await elements['browser-tab'].trigger();
+    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
+    elements['browser-list'].value = 'Tin Ore'; await elements['browser-list'].trigger('input');
+    await elements['browser-list-save'].trigger();
+    assert.match(elements['browser-list-status'].textContent, /Couldn’t save/);
+    assert.match(elements['browser-rows'].textContent, /Tin Ore/);
+    assert.equal(elements['browser-rows'].children.length, 1);
+  });
+});
+
 test('browser sorts seven-day sales and explains included and excluded units without another request', async () => {
   const initialSnapshot = marketSnapshotFixture();
   const { market } = JSON.parse(snapshotViews(initialSnapshot).market);
@@ -581,6 +667,14 @@ test('browser paginates after global sorting, resets on filters and keeps select
     await elements['browser-next'].trigger();
     assert.equal(elements['browser-rows'].children.length, 5);
     assert.equal(elements['browser-next'].disabled, true);
+    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
+    assert.match(elements['browser-page'].textContent, /Page 1 \/ 3/);
+    await elements['browser-next'].trigger();
+    elements['browser-list'].value = snapshot.rows.slice(100).map(row => row.name).join('\n');
+    await elements['browser-list'].trigger('input');
+    assert.match(elements['browser-page'].textContent, /1–100 of 105.*Page 1 \/ 2/);
+    assert.match(elements['browser-rows'].firstChild.textContent, /Item 100/);
+    elements['browser-list-mode'].checked = false; await elements['browser-list-mode'].trigger('input');
     await browserButtons.find(button => button.dataset.browserSort === 'name').trigger();
     assert.match(elements['browser-page'].textContent, /Page 1 \/ 3/);
     assert.match(elements['browser-rows'].children[0].textContent, /Item 204/);

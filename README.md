@@ -10,6 +10,10 @@ Use **Refresh** to check for the latest published snapshot. Expand **Last collec
 
 The browser applies no trade analysis, fees, profit thresholds or volume gates. Choose minimum or quantity-weighted median buyout, search by name, ID or category, and click column headings to sort. Unavailable markets, bid-only listings and confirmed stockouts are distinguished.
 
+Check **Search by list** and enter one full item name per line. For example, `Healing Potion` matches only that name and excludes `Minor Healing Potion`. Capitalization, surrounding spaces, blank lines and duplicates are ignored. Categories and **Only listed items** still apply. For multiple names, the browser shows how many names passed the filters and how many item variants they cover.
+
+**Save list locally** keeps one list in this browser. You can try another search and choose **Restore saved list** or **Update saved list**. **Forget saved list** removes the saved copy and leaves the text available to edit. Uncheck **Search by list** to return to your regular search.
+
 **Only listed items** is checked initially and includes bid-only listings. Uncheck it to browse every catalog item, including items absent from the current auction books. Equipment variants remain separate; hover the item name for the API's variant details. Items absent from static search remain visible by ID in **Unknown** instead of being silently discarded. They cannot be assigned a reliable name/category from auction data alone.
 
 All three tables have independent **category checkboxes**, with **All** and **None** shortcuts, inside an expandable Categories area. Select any combination; matching categories are combined with OR. Categories come from the full snapshot, not just profitable or currently searched rows, so filtering does not hide filter choices. Trade-goods subcategories such as cloth, leather, herbs and ores remain selectable alongside weapons, armor, consumables and other classes. New categories join an All selection automatically; explicit selections are preserved across snapshot updates.

@@ -684,14 +684,55 @@ function browserSalesCell(row, faction) {
   return cell;
 }
 
+const listKey = 'steamwheedle.browser.itemList';
+const listInput = $('browser-list');
+let savedList = '';
+try {
+  savedList = localStorage.getItem(listKey) ?? '';
+  listInput.value = savedList;
+} catch { /* List searches also work without browser storage. */ }
+
+function updateListActions() {
+  const saved = savedList !== '' && savedList === listInput.value;
+  $('browser-list-save').hidden = saved;
+  $('browser-list-save').disabled = !listInput.value.trim();
+  $('browser-list-save').textContent = savedList ? 'Update saved list' : 'Save list locally';
+  $('browser-list-restore').hidden = !savedList || saved;
+  $('browser-list-forget').hidden = !saved;
+  $('browser-list-status').textContent = saved ? 'Saved in this browser' : '';
+}
+
+function saveBrowserList(value) {
+  try {
+    if (value) localStorage.setItem(listKey, value);
+    else localStorage.removeItem(listKey);
+    savedList = value;
+    updateListActions();
+  } catch {
+    $('browser-list-status').textContent = value ? 'Couldn’t save in this browser.' : 'Couldn’t remove the saved list.';
+  }
+}
+
 function renderBrowser() {
   hideSalesTip();
   const basis = $('browser-basis').value, query = $('browser-search').value;
+  const listMode = $('browser-list-mode').checked;
+  $('browser-search').hidden = $('browser-search-label').hidden = listMode;
+  $('browser-list-panel').hidden = $('browser-list-label').hidden = !listMode;
+  const names = listMode ? new Set(listInput.value.toLowerCase().split(/[\r\n]+/).map(name => name.trim()).filter(Boolean)) : null;
+  const matchesSearch = listMode
+    ? row => !names.size || names.has(row.name.toLowerCase())
+    : row => matchesItemQuery(row, query);
   const listedOnly = $('browser-listed').checked;
-  const candidates = (market?.rows ?? []).filter((row) => categoryFilters.browser.matches(row) && matchesItemQuery(row, query) &&
+  const candidates = (market?.rows ?? []).filter((row) => categoryFilters.browser.matches(row) && matchesSearch(row) &&
     (!listedOnly || factions.some((faction) => (row.quotes[faction]?.auctions ?? 0) > 0 || (row.quotes[faction]?.buyoutUnits ?? 0) > 0)));
   const rows = sortRows(candidates, browserSort, basis);
-  $('browser-count').textContent = market ? `${count.format(rows.length)} ${listedOnly ? 'listed ' : ''}item variants` : '';
+  let summary = `${count.format(rows.length)} ${listedOnly ? 'listed ' : ''}item variant${rows.length === 1 ? '' : 's'}`;
+  if (names?.size > 1) {
+    const shown = new Set(rows.map(row => row.name.toLowerCase()));
+    summary = `${count.format(shown.size)} of ${count.format(names.size)} names shown\n${summary}`;
+  }
+  $('browser-count').textContent = market ? summary : '';
   $('browser-scope-notice').hidden = !snapshot || snapshot.catalog.scope === ALL_ITEMS_SCOPE;
   $('browser-scope-notice').textContent = 'This snapshot contains the older material catalog.';
   $('browser-rows').replaceChildren(...paginate('browser', rows).map((row) => {
@@ -853,7 +894,20 @@ for (const view of ['market', 'resale']) $(`${view}-spread-hours`).addEventListe
   pages[view] = 1;
   renderView(view);
 });
-for (const id of ['browser-search', 'browser-basis', 'browser-listed']) $(id).addEventListener('input', () => { pages.browser = 1; renderBrowser(); });
+function resetBrowserPage() {
+  pages.browser = 1;
+  renderBrowser();
+}
+updateListActions();
+$('browser-list-save').addEventListener('click', () => saveBrowserList(listInput.value));
+$('browser-list-forget').addEventListener('click', () => saveBrowserList(''));
+$('browser-list-restore').addEventListener('click', () => {
+  listInput.value = savedList;
+  updateListActions();
+  resetBrowserPage();
+});
+listInput.addEventListener('input', () => { updateListActions(); resetBrowserPage(); });
+for (const id of ['browser-search', 'browser-list-mode', 'browser-basis', 'browser-listed']) $(id).addEventListener('input', resetBrowserPage);
 for (const view of ['market', 'resale', 'browser']) for (const [direction, step] of [['prev', -1], ['next', 1]]) {
   $(`${view}-${direction}`).addEventListener('click', () => { pages[view] += step; renderView(view); });
 }

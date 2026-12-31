@@ -34,6 +34,18 @@ main { max-width: none; padding: 18px 24px 20px; }
 .collection-counts strong { color: var(--text); font-weight: 500; }
 .filters { margin: 12px 0; gap: 12px; }
 .filters .search { max-width: 340px; }
+.browser-search { display: flex; flex-direction: column; gap: 4px; min-width: min(260px, 100%); }
+.browser-search-heading, .browser-list-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.browser-search-heading { justify-content: space-between; }
+#browser-list { display: block; width: 100%; resize: vertical; min-height: 38px; background: #11191c; color: var(--text); border: 1px solid #3c494d; border-radius: 4px; padding: 8px 12px; font: inherit; font-size: 12px; line-height: 1.5; }
+#browser-list:focus { outline: 1px solid var(--gold); border-color: var(--gold); }
+.browser-list-actions { margin-top: 6px; }
+.browser-list-actions .fine:empty { position: absolute; }
+.browser-list-actions button { padding: 4px 10px; min-height: 28px; font-size: 11px; }
+#browser-view .filters { align-items: flex-start; }
+#browser-view .category-picker:not([open]) { align-self: flex-start; margin-top: 20px; }
+#browser-count { margin: 20px 0 0 auto; min-height: 38px; align-content: center; text-align: right; white-space: pre-line; }
+#browser-view .listed-only { margin-top: 20px; padding-top: 10px; }
 .filters #row-count { align-self: center; margin-top: 17px; white-space: nowrap; }
 .table-scroll thead { position: sticky; top: 0; z-index: 1; }
 button.sort, button.resale-sort, button.browser-sort { padding: 12px 0; min-height: 40px; }
@@ -63,7 +75,6 @@ button.resale-sort span, button.browser-sort span { opacity: .5; margin-left: 6p
 .category-actions button { padding: 4px 10px; min-height: 28px; font-size: 11px; }
 .pagination { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .pagination button { padding: 5px 10px; min-height: 30px; font-size: 11px; }
-#browser-count { margin-left: auto; align-self: center; }
 .resale-table { min-width: 980px; }
 .resale-table :is(th, td):is(:nth-child(3), :nth-child(5), :nth-child(7)) { border-left: 1px solid var(--line); }
 #resale-count { margin: 17px 0 0 auto; align-self: center; }
@@ -123,6 +134,7 @@ footer { margin-top: 18px; padding-top: 12px; }
   .filters { gap: 10px; }
   .filters .search { flex-basis: 100%; }
   .filters .listed-only { margin-left: 0; }
+  #browser-view .listed-only, #browser-count { margin-top: 0; }
   .trade-filter-body { grid-template-columns: 1fr; }
 }
 

@@ -191,7 +191,23 @@
 
     <section id="browser-view" role="tabpanel" aria-labelledby="browser-tab" hidden>
       <div class="filters">
-        <label class="search">Find an item<input id="browser-search" type="search" placeholder="Search name, item ID or category…"></label>
+        <div class="search browser-search">
+          <div class="browser-search-heading">
+            <label id="browser-search-label" for="browser-search">Find an item</label>
+            <label id="browser-list-label" for="browser-list" hidden>One exact name per line</label>
+            <label class="checkbox"><input id="browser-list-mode" type="checkbox" aria-controls="browser-search browser-list"> Search by list</label>
+          </div>
+          <input id="browser-search" type="search" placeholder="Search name, item ID or category…">
+          <div id="browser-list-panel" hidden>
+            <textarea id="browser-list" rows="3" spellcheck="false" placeholder="Copper Ore&#10;Peacebloom"></textarea>
+            <div class="browser-list-actions">
+              <span id="browser-list-status" class="fine" role="status"></span>
+              <button id="browser-list-save" type="button">Save list locally</button>
+              <button id="browser-list-restore" type="button" hidden>Restore saved list</button>
+              <button id="browser-list-forget" type="button" hidden>Forget saved list</button>
+            </div>
+          </div>
+        </div>
         <details class="category-picker"><summary id="browser-category-summary">Categories · All</summary><fieldset><legend>Include categories</legend><div id="browser-category"></div></fieldset></details>
         <label>Price basis<select id="browser-basis"><option value="minBuyout">Minimum buyout</option><option value="medianBuyout">Weighted median buyout</option></select></label>
         <label class="checkbox listed-only"><input id="browser-listed" type="checkbox" checked> Only listed items</label>
