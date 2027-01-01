@@ -57,6 +57,7 @@ async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFi
   let clock = originalNow(), liveSnapshot = initialSnapshot;
   Date.now = () => clock;
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((match) => [match[1], new Element()]));
+  for (const [, id, attrs] of html.matchAll(/<details[^>]* id="([^"]+)"([^>]*)>/g)) elements[id].open = /\bopen\b/.test(attrs);
   for (const [, id, max, value] of html.matchAll(/id="(resale-(?:misses|drop))" type="range" min="0" max="(\d+)" step="1" value="(\d+)"/g)) {
     Object.assign(elements[id], { max, value });
   }
@@ -1083,7 +1084,7 @@ test('resale slider input resets pagination', async () => {
   });
 });
 
-test('both comparison panels work offline, filter independently and leave original rankings intact', async () => {
+test('both sales rankings open by default, filter offline and keep Legacy collapsed', async () => {
   const initialSnapshot = marketSnapshotFixture();
   const coverage = { fresh: true, hours: 16, observations: 16 };
   initialSnapshot.support = { version: 1, window: 16, alliance: coverage, horde: coverage, neutral: coverage };
@@ -1101,8 +1102,8 @@ test('both comparison panels work offline, filter independently and leave origin
     for (const view of ['resale', 'market']) {
       await elements[view + '-tab'].trigger();
       const panel = elements[view + '-support'];
-      panel.open = true;
-      await panel.trigger('toggle');
+      assert.equal(panel.open, true);
+      assert.equal(elements[view + '-legacy'].open, false);
       const body = elements[view + '-support-rows'];
       assert.match(body.textContent, /Copper Ore/);
       assert.match(body.textContent, /Supported increase/);
@@ -1146,5 +1147,7 @@ test('both comparison panels work offline, filter independently and leave origin
     await refreshSnapshot(marketSnapshotFixture());
     assert.match(elements['market-support-status'].textContent, /no price support data/);
     assert.equal(elements['market-support-rows'].children.length, 0);
+    assert.match(elements['market-support-status'].textContent, /Open Legacy/);
+    assert.match(elements['rows'].textContent, /Peacebloom/);
   });
 });

@@ -53,10 +53,9 @@
               <label>Minimum profit / unit (g)<input id="min-unit-profit" type="number" min="0" step="0.0001" value="0"></label>
               <label>Minimum score (g)<input id="min-score" type="number" min="0" step="0.01" value="1"></label>
               <button id="reset-trade-filters" type="button">Reset defaults</button>
-              <p class="fine">Scores use minimum-buyout ladders: the Alliance levels in the batch and the Horde 5th-percentile ask. Profitable observations screens for steady trades.</p>
+              <p class="fine">Either the sales-based or Legacy score can clear these filters. Use profitable observations to find steady trades.</p>
             </div>
           </details>
-          <span id="row-count" class="fine"></span>
         </div>
         <div class="score-controls" aria-label="Score settings">
           <label>Your share <span class="fine">of the profit per unit</span><span class="range-row"><input id="score-share" type="range" min="0" max="100" step="5" value="50" aria-describedby="score-share-value"><output id="score-share-value">50%</output></span></label>
@@ -65,15 +64,15 @@
             <div id="score-miss-bars" class="miss-bars" role="img"></div>
           </div>
           <label>Price drop <span class="fine">before the post sells</span><span class="range-row"><input id="score-drop" type="range" min="0" max="50" step="1" value="10" aria-describedby="score-drop-value"><output id="score-drop-value">10%</output></span></label>
-          <label>Spike rules <span class="fine">guard against Horde price spikes</span><select id="spike-rule">
+          <label>Legacy spike rules <span class="fine">guard against Horde price spikes</span><select id="spike-rule">
             <option value="both" selected>Usual price + sales at price</option>
             <option value="usual">Usual price only</option>
             <option value="sales">Sales at price only</option>
             <option value="none">None</option>
           </select></label>
         </div>
-        <details class="support" id="market-support">
-          <summary>Compare prices with Horde sales <span class="fine">Experimental · commodities and items</span></summary>
+        <details class="support" id="market-support" open>
+          <summary>Profit supported by Horde sales</summary>
           <div class="support-tools">
             <label>Type<select id="market-support-kind">
               <option value="all">Commodities and items</option>
@@ -98,30 +97,33 @@
           <button id="market-support-more" type="button" hidden>Show more</button>
           <p class="fine">Requires sales estimates at or above the exit in at least 4 of the last 16 hours for commodities, or 6 of the last 48 for items. Possible expirations and possible reposts are excluded. Nearby stock counts Horde units within 5% of the minimum. High demand / low competition means at least 1,000 units per 8h and nearby stock below 25% of that volume. Supply never reduces profit.</p>
           <p class="fine"><strong>Items are slower and less certain.</strong> Each unit is its own post. In a Dec 17–22 test about half of the item batches later had enough sales, and in about a third nothing sold in the next 8 hours. Versions that differ only by origin are combined into one row. Suffix gear is not included.</p>
-          <p class="fine">Your share, misses and price drop apply. Spike rules affect only the original score. Either score can clear the trade filters. Neutral activity covers all prices and does not limit the batch. Expand a price assessment to inspect the estimates. The original rankings follow below.</p>
+          <p class="fine">Your share, misses and price drop apply. Spike rules affect only the Legacy score. Either score can clear the trade filters. Neutral activity covers all prices and does not limit the batch. Expand a price assessment to inspect the estimates.</p>
         </details>
         <p id="market-spread-status" class="fine" aria-live="polite" hidden></p>
         <p id="trade-filter-error" class="notice error" hidden></p>
         <p id="score-notice" class="notice" hidden></p>
-        <div class="table-scroll">
-          <table class="trade-table">
-            <thead><tr>
-              <th><button class="sort" data-sort="name">Item <span>↕</span></button></th>
-              <th class="numeric" aria-sort="descending"><button class="sort" data-sort="score" title="Gold from one 8-hour Blackwater post after the chosen misses and price drop. Pips show how many misses the profit per unit covers."><span id="score-heading">Profit after 1 miss · 10% drop</span> <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="units" title="Units bought from the cheapest Alliance levels, capped at 8 hours of estimated Horde sales, and their Alliance cost">Batch <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="listAt" title="Neutral list price that gives you the chosen share of the profit per unit">List at <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="ownProfit" title="Your profit per unit when the post sells, and the Horde-side trader's profit per unit">Profit / unit <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="margin" title="Your profit per unit divided by the neutral list price">Margin <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="alliance" id="alliance-heading" title="Alliance minimum buyout and buyout stock">Alliance <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="horde" id="horde-heading" title="Horde 5th-percentile buyout ask, weighted by units, and buyout stock">Horde 5% ask <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="hordeSales" title="Estimated Horde units sold in 8 hours over the last 7 days. Estimates are lower bounds.">Horde sales / 8h <span>↕</span></button></th>
-              <th class="numeric"><button class="sort" data-sort="neutral" id="neutral-heading" title="Current neutral minimum ask: competing Blackwater offers">Neutral min <span>↕</span></button></th>
-            </tr></thead>
-            <tbody id="rows"></tbody>
-          </table>
-          <div id="empty" class="empty"><span class="empty-mark" aria-hidden="true">◇</span><h3>Waiting for a market snapshot.</h3><p>Use Refresh to check for published data.</p></div>
-        </div>
-        <nav class="pagination" aria-label="Alliance to neutral results"><button id="market-prev">← Previous</button><span id="market-page" class="fine" aria-live="polite"></span><button id="market-next">Next →</button></nav>
+        <details class="legacy" id="market-legacy">
+          <summary>Legacy <span id="row-count" class="fine"></span></summary>
+          <div class="table-scroll">
+            <table class="trade-table">
+              <thead><tr>
+                <th><button class="sort" data-sort="name">Item <span>↕</span></button></th>
+                <th class="numeric" aria-sort="descending"><button class="sort" data-sort="score" title="Gold from one 8-hour Blackwater post after the chosen misses and price drop. Pips show how many misses the profit per unit covers."><span id="score-heading">Profit after 1 miss · 10% drop</span> <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="units" title="Units bought from the cheapest Alliance levels, capped at 8 hours of estimated Horde sales, and their Alliance cost">Batch <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="listAt" title="Neutral list price that gives you the chosen share of the profit per unit">List at <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="ownProfit" title="Your profit per unit when the post sells, and the Horde-side trader's profit per unit">Profit / unit <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="margin" title="Your profit per unit divided by the neutral list price">Margin <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="alliance" id="alliance-heading" title="Alliance minimum buyout and buyout stock">Alliance <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="horde" id="horde-heading" title="Horde 5th-percentile buyout ask, weighted by units, and buyout stock">Horde 5% ask <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="hordeSales" title="Estimated Horde units sold in 8 hours over the last 7 days. Estimates are lower bounds.">Horde sales / 8h <span>↕</span></button></th>
+                <th class="numeric"><button class="sort" data-sort="neutral" id="neutral-heading" title="Current neutral minimum ask: competing Blackwater offers">Neutral min <span>↕</span></button></th>
+              </tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <div id="empty" class="empty"><span class="empty-mark" aria-hidden="true">◇</span><h3>Waiting for a market snapshot.</h3><p>Use Refresh to check for published data.</p></div>
+          </div>
+          <nav class="pagination" aria-label="Alliance to neutral results"><button id="market-prev">← Previous</button><span id="market-page" class="fine" aria-live="polite"></span><button id="market-next">Next →</button></nav>
+        </details>
       </section>
     </section>
 
@@ -132,14 +134,13 @@
         <label class="checkbox volume-toggle"><input id="resale-filter-low-volume" type="checkbox" aria-describedby="resale-volume-hint"> Filter low volume</label>
         <label id="resale-volume-control" hidden>Minimum Alliance stock<input id="resale-min-volume" type="number" min="0" step="1" value="1000" aria-describedby="resale-volume-hint"></label>
         <label>Profitable observations<select id="resale-spread-hours" aria-describedby="resale-spread-status"><option value="0">Any</option><option value="2">2 or more</option><option value="3">3 or more</option><option value="6">6 or more</option><option value="12">12 or more</option><option value="24">24 or more</option><option value="48">48 or more</option></select></label>
-        <span id="resale-count" class="fine"></span>
       </div>
       <div class="score-controls" id="resale-controls">
         <label><span id="resale-misses-label">Lost deposits</span><span class="fine" id="resale-misses-hint">Failed 8-hour Alliance posts</span><span class="range-row"><input id="resale-misses" type="range" min="0" max="5" step="1" value="1" aria-labelledby="resale-misses-label" aria-describedby="resale-misses-hint"><output id="resale-misses-value" for="resale-misses">1</output></span></label>
         <label><span id="resale-drop-label">Price drop</span><span class="fine" id="resale-drop-hint">From the Alliance sale price</span><span class="range-row"><input id="resale-drop" type="range" min="0" max="50" step="1" value="10" aria-labelledby="resale-drop-label" aria-describedby="resale-drop-hint"><output id="resale-drop-value" for="resale-drop">10%</output></span></label>
       </div>
-      <details class="support" id="resale-support">
-        <summary>Compare prices with Alliance sales <span class="fine">Experimental · commodities and items</span></summary>
+      <details class="support" id="resale-support" open>
+        <summary>Profit supported by Alliance sales</summary>
         <div class="support-tools">
           <label>Type<select id="resale-support-kind">
             <option value="all">Commodities and items</option>
@@ -170,23 +171,26 @@
       <p id="resale-volume-hint" class="fine" hidden>Uses Alliance buyout stock as a volume proxy, not completed sales. Neutral stock is not a minimum.</p>
       <p id="resale-filter-error" class="notice error" hidden></p>
       <p id="resale-depth-notice" class="notice" hidden></p>
-      <div class="table-scroll">
-        <table class="resale-table">
-          <thead><tr>
-            <th><button class="resale-sort" data-resale-sort="name">Item <span>↕</span></button></th>
-            <th><button class="resale-sort" data-resale-sort="category">Category <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="allianceAsk" title="Current Alliance minimum ask per unit before the price drop">Alliance min ask <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="allianceUnits" title="All buyout units and offers on Alliance; supply, not actual sales">Alliance stock / offers <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="neutralAsk">Neutral min ask <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="neutralUnits" title="All neutral buyout units and offers, including unprofitable listings">Neutral stock / offers <span>↕</span></button></th>
-            <th class="numeric" aria-sort="descending"><button class="resale-sort" data-resale-sort="expectedProfit" title="Total profit from qualifying neutral levels after the price drop, 5% Alliance sale fee and lost deposits"><span id="resale-heading">Profit after 1 lost deposit · 10% drop</span> <span>↕</span></button></th>
-            <th class="numeric"><button class="resale-sort" data-resale-sort="expectedMargin" title="Profit after fees and lost deposits divided by gross Alliance revenue at the adjusted target">Adjusted margin <span>↕</span></button></th>
-          </tr></thead>
-          <tbody id="resale-rows"></tbody>
-        </table>
-        <div id="resale-empty" class="empty"></div>
-      </div>
-      <nav class="pagination" aria-label="Neutral to Alliance results"><button id="resale-prev">← Previous</button><span id="resale-page" class="fine" aria-live="polite"></span><button id="resale-next">Next →</button></nav>
+      <details class="legacy" id="resale-legacy">
+        <summary>Legacy <span id="resale-count" class="fine"></span></summary>
+        <div class="table-scroll">
+          <table class="resale-table">
+            <thead><tr>
+              <th><button class="resale-sort" data-resale-sort="name">Item <span>↕</span></button></th>
+              <th><button class="resale-sort" data-resale-sort="category">Category <span>↕</span></button></th>
+              <th class="numeric"><button class="resale-sort" data-resale-sort="allianceAsk" title="Current Alliance minimum ask per unit before the price drop">Alliance min ask <span>↕</span></button></th>
+              <th class="numeric"><button class="resale-sort" data-resale-sort="allianceUnits" title="All buyout units and offers on Alliance; supply, not actual sales">Alliance stock / offers <span>↕</span></button></th>
+              <th class="numeric"><button class="resale-sort" data-resale-sort="neutralAsk">Neutral min ask <span>↕</span></button></th>
+              <th class="numeric"><button class="resale-sort" data-resale-sort="neutralUnits" title="All neutral buyout units and offers, including unprofitable listings">Neutral stock / offers <span>↕</span></button></th>
+              <th class="numeric" aria-sort="descending"><button class="resale-sort" data-resale-sort="expectedProfit" title="Total profit from qualifying neutral levels after the price drop, 5% Alliance sale fee and lost deposits"><span id="resale-heading">Profit after 1 lost deposit · 10% drop</span> <span>↕</span></button></th>
+              <th class="numeric"><button class="resale-sort" data-resale-sort="expectedMargin" title="Profit after fees and lost deposits divided by gross Alliance revenue at the adjusted target">Adjusted margin <span>↕</span></button></th>
+            </tr></thead>
+            <tbody id="resale-rows"></tbody>
+          </table>
+          <div id="resale-empty" class="empty"></div>
+        </div>
+        <nav class="pagination" aria-label="Neutral to Alliance results"><button id="resale-prev">← Previous</button><span id="resale-page" class="fine" aria-live="polite"></span><button id="resale-next">Next →</button></nav>
+      </details>
     </section>
 
     <section id="browser-view" role="tabpanel" aria-labelledby="browser-tab" hidden>

@@ -1,6 +1,6 @@
 # Expanding the sales comparison beyond commodities · Dec 23, 2026
 
-**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1–5 below are done, in [ADR 23](adr/23-sealed-days.md), [ADR 25](adr/25-item-comparison.md) and [ADR 27](adr/27-merged-origins.md). Suffix gear remains. When this plan was written the experimental [comparison](../README.md#comparing-prices-with-sales) covered commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
+**Status: IN PROGRESS.** The owner approved the work on Dec 23. Work items 1–5 below are done, in [ADR 23](adr/23-sealed-days.md), [ADR 25](adr/25-item-comparison.md) and [ADR 27](adr/27-merged-origins.md). Suffix gear remains. [Dec 31 demand test and repost replay](december-sales-replay.md) · [Default ranking decision](adr/31-sales-rankings.md) When this plan was written the experimental [comparison](../README.md#comparing-prices-with-sales) covered commodities only, by an AI decision in [ADR 21](adr/21-supported-trade-comparison.md). The owner asked what it would take to include other items.
 
 **AI recommendation.** Add items in three groups, easiest first. Start recording random-suffix sales now, because that history cannot be rebuilt later.
 

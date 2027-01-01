@@ -310,10 +310,10 @@ function renderMissBars(candidates, filters, spread) {
   $('score-miss-bars').replaceChildren(...counts.map((value, misses) => {
     const bar = node('span', undefined, 'miss-bar' + (misses === selected ? ' selected' : ''));
     bar.style.height = `${Math.max(2, Math.round(value / peak * 24))}px`;
-    bar.title = `${count.format(value)} trades at ${misses} misses`;
+    bar.title = `${count.format(value)} Legacy trades at ${misses} misses`;
     return bar;
   }));
-  $('score-miss-bars').setAttribute('aria-label', counts.map((value, misses) => `${misses} misses: ${count.format(value)} trades`).join(', '));
+  $('score-miss-bars').setAttribute('aria-label', 'Legacy trades. ' + counts.map((value, misses) => `${misses} misses: ${count.format(value)} trades`).join(', '));
 }
 
 const supportLimits = { market: 25, resale: 25 };
@@ -338,7 +338,7 @@ function supportRow(row, result, direct) {
   if (ask.raw > 0 && !ask.units) line(assessment, 'All possible ' + (item ? 'reposts' : 'expirations'));
   const profit = node('td');
   profit.append(node('strong', plan ? gold(plan.score) : result.reason ?? 'Unknown', plan ? 'positive' : 'muted'));
-  line(profit, 'Original ' + gold(baseline));
+  line(profit, 'Legacy ' + gold(baseline));
   const buy = node('td', plan ? quantity(plan.units) + (item ? plan.units === 1 ? ' post' : ' posts' : ' units') : '—');
   if (plan) line(buy, plainMoney(plan.cost));
   if (plan && !direct) line(buy, 'Trader profit ' + plainMoney(plan.traderProfit) + ' / unit');
@@ -391,7 +391,8 @@ function renderSupport(view, candidates, settings, filters, spread) {
     .filter(([name, , windows]) => windows?.[faction] && (kind === 'all' || kind === name))
     .map(([name, label, windows]) => `${label} ${windows[faction].hours.toFixed(1)}h of ${windows.window}h` +
       (covered(windows[faction], SUPPORT_RULES[name]) ? '' : ` (needs ${SUPPORT_RULES[name].coverage}h and the latest hour)`));
-  control('status').textContent = header?.version !== 1 || !coverage.length ? 'This snapshot has no price support data. Original rankings remain available.' :
+  control('status').textContent = !snapshot ? 'Waiting for a market snapshot.' :
+    header?.version !== 1 || !coverage.length ? 'This snapshot has no price support data. Open Legacy below to see the original rankings.' :
     `${matches.length} candidates · Sales covered: ${coverage.join(', ')} · Ranked by supported profit` +
       (spread.required && header.items && kind !== 'commodity' ? ' · Items with several origins have no hourly history and are hidden by the observations filter' : '');
   control('table').hidden = !matches.length;
