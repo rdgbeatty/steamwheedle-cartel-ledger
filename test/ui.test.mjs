@@ -51,7 +51,7 @@ class Element {
 
 let uiRun = 0;
 async function withUI({ initialSnapshot, historyFixture, bookFixture, snapshotFixture, marketFixture, session = new Map(), local = new Map() } = {}, run) {
-  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage', 'localStorage', 'innerWidth', 'innerHeight'].map((key) => [key, globalThis[key]]));
+  const original = Object.fromEntries(['document', 'fetch', 'setInterval', 'sessionStorage', 'localStorage', 'confirm', 'innerWidth', 'innerHeight'].map((key) => [key, globalThis[key]]));
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800;
   const originalNow = Date.now;
   let clock = originalNow(), liveSnapshot = initialSnapshot;
@@ -565,45 +565,147 @@ test('browser list search matches whole names across variants and respects the o
   });
 });
 
-test('browser saves a list only on request and restores it independently of one-off searches', async () => {
+async function openLists(elements) {
+  await elements['browser-tab'].trigger();
+  const control = id => elements['browser-list-' + id];
+  control('mode').checked = true; await control('mode').trigger('input');
+  const items = elements['browser-list'], picker = control('select');
+  return {
+    items, picker, status: control('status'),
+    edit: async value => { items.value = value; await items.trigger('input'); },
+    choose: async key => { picker.value = key; await picker.trigger('change'); },
+    save: async name => { control('name').value = name; await control('form').trigger('submit'); },
+    click: id => control(id).trigger(),
+  };
+}
+
+test('named lists switch locally, preserve drafts and persist only explicit saves', async () => {
   const initialSnapshot = marketSnapshotFixture(), local = new Map();
-  const items = 'Silk Cloth\nIron Ore';
-  await withUI({ initialSnapshot, local }, async ({ elements }) => {
-    await elements['browser-tab'].trigger();
-    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
-    const list = elements['browser-list'];
-    list.value = items; await list.trigger('input');
+  await withUI({ initialSnapshot, local }, async ({ elements, calls }) => {
+    const { items, edit, save, click, choose } = await openLists(elements);
+    const before = calls.length;
+    await edit('Silk Cloth\nIron Ore');
     assert.equal(local.size, 0);
-    await elements['browser-list-save'].trigger();
-    assert.deepEqual([...local.values()], [items]);
-    list.value = 'Peacebloom'; await list.trigger('input');
-    assert.equal(elements['browser-list-restore'].hidden, false);
-    await elements['browser-list-restore'].trigger();
-    assert.equal(list.value, items);
+    await save('  Materials  ');
+    await click('new');
+    assert.equal(items.value, '');
+    await edit('Silverleaf');
+    await save('Herbs');
+    await edit('Peacebloom');
+    await choose('Materials');
     assert.match(elements['browser-rows'].textContent, /Iron Ore.*Silk Cloth/);
-    list.value = 'Tin Ore'; await list.trigger('input');
-    await elements['browser-list-save'].trigger();
+    await choose('Herbs');
+    assert.equal(items.value, 'Peacebloom');
+    assert.equal(elements['browser-list-restore'].hidden, false);
+    await click('restore');
+    assert.equal(items.value, 'Silverleaf');
+    await click('new');
+    await edit('Tin Ore');
+    await choose('Herbs');
+    await click('new');
+    assert.equal(items.value, 'Tin Ore');
+    await choose('Materials');
+    await edit('Copper Ore');
+    await click('update');
+    await edit('Copper Bar');
+    assert.equal(calls.length, before);
   });
   await withUI({ initialSnapshot, local }, async ({ elements }) => {
     await elements['browser-tab'].trigger();
     assert.equal(elements['browser-rows'].children.length, initialSnapshot.rows.length);
-    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
-    assert.equal(elements['browser-list'].value, 'Tin Ore');
+    const { items, picker, choose } = await openLists(elements);
+    assert.equal(picker.value, 'Materials');
+    assert.equal(items.value, 'Copper Ore');
+    await choose('Herbs');
+    assert.equal(items.value, 'Silverleaf');
     assert.equal(elements['browser-rows'].children.length, 1);
-    assert.equal(elements['browser-list-forget'].hidden, false);
-    await elements['browser-list-forget'].trigger();
+  });
+});
+
+test('the original single list survives saving a second list and a page reload', async () => {
+  const original = 'Silk Cloth\nTin Ore', key = 'steamwheedle.browser.itemList';
+  const initialSnapshot = marketSnapshotFixture(), local = new Map([[key, original]]);
+  await withUI({ initialSnapshot, local }, async ({ elements }) => {
+    const { items, picker, click, edit, save, status } = await openLists(elements);
+    assert.equal(picker.value, 'My list');
+    assert.equal(items.value, original);
+    await click('new');
+    await edit('Silverleaf');
+    const set = local.set;
+    local.set = () => { throw Error('Storage full'); };
+    await save('Herbs');
+    assert.match(status.textContent, /Couldn’t save/);
+    assert.equal(local.get(key), original);
+    local.set = set;
+    await save('Herbs');
+    assert.equal(local.has(key), false);
+  });
+  await withUI({ initialSnapshot, local }, async ({ elements }) => {
+    const { choose, items } = await openLists(elements);
+    assert.equal(items.value, 'Silverleaf');
+    await choose('My list');
+    assert.equal(items.value, original);
+  });
+});
+
+test('copying, renaming and deleting lists protect unrelated entries and reject duplicate names', async () => {
+  const local = new Map();
+  await withUI({ initialSnapshot: marketSnapshotFixture(), local }, async ({ elements }) => {
+    const { items, picker, click, edit, save, choose, status } = await openLists(elements);
+    await edit('Iron Ore');
+    await save('   ');
     assert.equal(local.size, 0);
-    assert.equal(elements['browser-list'].value, 'Tin Ore');
+    await save('Ores');
+    await edit('Tin Ore');
+    await click('copy');
+    await save(' ores ');
+    assert.match(status.textContent, /already in use/);
+    await save('Copy');
+    await click('rename');
+    await save('Tin');
+    assert.deepEqual(picker.children.map(option => option.value), ['Ores', 'Tin']);
+    await choose('Ores');
+    assert.equal(items.value, 'Iron Ore');
+    await choose('Tin');
+    assert.equal(items.value, 'Tin Ore');
+    globalThis.confirm = () => false;
+    await click('forget');
+    assert.equal(picker.value, 'Tin');
+    globalThis.confirm = () => true;
+    await click('forget');
+    assert.equal(items.value, 'Tin Ore');
+    assert.deepEqual(picker.children.map(option => option.value), ['', 'Ores']);
+    await choose('Ores');
+    assert.equal(items.value, 'Iron Ore');
+    await click('forget');
+    assert.equal(local.size, 0);
+  });
+});
+
+test('saving keeps lists added in other tabs and warns before replacing a changed list', async () => {
+  const local = new Map(), key = 'steamwheedle.browser.itemLists';
+  await withUI({ initialSnapshot: marketSnapshotFixture(), local }, async ({ elements }) => {
+    const { items, picker, edit, save, click, status } = await openLists(elements);
+    await edit('Iron Ore');
+    local.set(key, JSON.stringify([['Herbs', 'Silverleaf']]));
+    await save('Ores');
+    assert.deepEqual(picker.children.map(option => option.value), ['Herbs', 'Ores']);
+    await edit('Tin Ore');
+    const newer = JSON.stringify([['Herbs', 'Silverleaf'], ['Ores', 'Copper Ore']]);
+    local.set(key, newer);
+    await click('update');
+    assert.match(status.textContent, /changed in another tab/);
+    assert.equal(local.get(key), newer);
+    assert.equal(items.value, 'Tin Ore');
   });
 });
 
 test('browser list searches work when local storage is blocked', async () => {
   const blocked = () => { throw Error('Storage disabled'); };
   await withUI({ initialSnapshot: marketSnapshotFixture(), local: { get: blocked, set: blocked } }, async ({ elements }) => {
-    await elements['browser-tab'].trigger();
-    elements['browser-list-mode'].checked = true; await elements['browser-list-mode'].trigger('input');
-    elements['browser-list'].value = 'Tin Ore'; await elements['browser-list'].trigger('input');
-    await elements['browser-list-save'].trigger();
+    const { edit, save } = await openLists(elements);
+    await edit('Tin Ore');
+    await save('Ores');
     assert.match(elements['browser-list-status'].textContent, /Couldn’t save/);
     assert.match(elements['browser-rows'].textContent, /Tin Ore/);
     assert.equal(elements['browser-rows'].children.length, 1);

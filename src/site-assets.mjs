@@ -3,6 +3,7 @@ export const siteAssets = [
   'public/format.mjs',
   'public/collection.mjs',
   'public/category-filter.mjs',
+  'public/browser-lists.mjs',
   'public/dialog.mjs',
   'public/styles.css',
   'public/market-table.css',

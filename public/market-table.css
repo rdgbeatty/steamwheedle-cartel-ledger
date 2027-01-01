@@ -39,9 +39,13 @@ main { max-width: none; padding: 18px 24px 20px; }
 .browser-search-heading { justify-content: space-between; }
 #browser-list { display: block; width: 100%; resize: vertical; min-height: 38px; background: #11191c; color: var(--text); border: 1px solid #3c494d; border-radius: 4px; padding: 8px 12px; font: inherit; font-size: 12px; line-height: 1.5; }
 #browser-list:focus { outline: 1px solid var(--gold); border-color: var(--gold); }
-.browser-list-actions { margin-top: 6px; }
-.browser-list-actions .fine:empty { position: absolute; }
+.browser-list-actions { margin: 6px 0 0; }
+#browser-list-picker { margin: 0 0 6px; }
+.browser-list-actions :is(input, select) { flex: 1 1 90px; min-width: 0; min-height: 30px; padding: 5px 8px; }
 .browser-list-actions button { padding: 4px 10px; min-height: 28px; font-size: 11px; }
+#browser-list-forget { margin-left: auto; }
+#browser-list-forget:hover { color: var(--red); border-color: var(--red); }
+#browser-list-status { overflow-wrap: anywhere; }
 #browser-view .filters { align-items: flex-start; }
 #browser-view .category-picker:not([open]) { align-self: flex-start; margin-top: 20px; }
 #browser-count { margin: 20px 0 0 auto; min-height: 38px; align-content: center; text-align: right; white-space: pre-line; }

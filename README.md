@@ -12,7 +12,9 @@ The browser applies no trade analysis, fees, profit thresholds or volume gates. 
 
 Check **Search by list** and enter one full item name per line. For example, `Healing Potion` matches only that name and excludes `Minor Healing Potion`. Capitalization, surrounding spaces, blank lines and duplicates are ignored. Categories and **Only listed items** still apply. For multiple names, the browser shows how many names passed the filters and how many item variants they cover.
 
-**Save list locally** keeps one list in this browser. You can try another search and choose **Restore saved list** or **Update saved list**. **Forget saved list** removes the saved copy and leaves the text available to edit. Uncheck **Search by list** to return to your regular search.
+Give the list a name and choose **Save list locally**. Use the dropdown to switch between saved lists or **New list** to start another. If you saved a list before named lists were available, it appears as **My list**. Lists stay in this browser. After a reload, the most recently saved list opens when you check **Search by list**.
+
+When editing a list, choose **Update list** to save your changes, **Save as…** to make a separate copy, or **Restore** to undo the edits. Unsaved edits survive switching lists in the open tab and disappear on reload. Use **Rename** or **Delete list** on a saved list. Uncheck **Search by list** to return to your regular search.
 
 **Only listed items** is checked initially and includes bid-only listings. Uncheck it to browse every catalog item, including items absent from the current auction books. Equipment variants remain separate; hover the item name for the API's variant details. Items absent from static search remain visible by ID in **Unknown** instead of being silently discarded. They cannot be assigned a reliable name/category from auction data alone.
 

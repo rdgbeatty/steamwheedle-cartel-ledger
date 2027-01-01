@@ -3,6 +3,7 @@ import { splitCopper, compactNumber, unitPriceLabel } from './format.mjs';
 import { MARKET_ORIGIN, listingCount, sortRows } from '../shared/market.mjs';
 import { ALL_ITEMS_SCOPE, matchesItemQuery, pageRows } from '../shared/items.mjs';
 import { CategoryFilter } from './category-filter.mjs';
+import { setupBrowserLists } from './browser-lists.mjs';
 import { collectionFreshness } from './collection.mjs';
 import { closeOnBackdropClick } from './dialog.mjs';
 import { historyDialog } from './market-history.mjs';
@@ -685,42 +686,13 @@ function browserSalesCell(row, faction) {
   return cell;
 }
 
-const listKey = 'steamwheedle.browser.itemList';
-const listInput = $('browser-list');
-let savedList = '';
-try {
-  savedList = localStorage.getItem(listKey) ?? '';
-  listInput.value = savedList;
-} catch { /* List searches also work without browser storage. */ }
-
-function updateListActions() {
-  const saved = savedList !== '' && savedList === listInput.value;
-  $('browser-list-save').hidden = saved;
-  $('browser-list-save').disabled = !listInput.value.trim();
-  $('browser-list-save').textContent = savedList ? 'Update saved list' : 'Save list locally';
-  $('browser-list-restore').hidden = !savedList || saved;
-  $('browser-list-forget').hidden = !saved;
-  $('browser-list-status').textContent = saved ? 'Saved in this browser' : '';
-}
-
-function saveBrowserList(value) {
-  try {
-    if (value) localStorage.setItem(listKey, value);
-    else localStorage.removeItem(listKey);
-    savedList = value;
-    updateListActions();
-  } catch {
-    $('browser-list-status').textContent = value ? 'Couldn’t save in this browser.' : 'Couldn’t remove the saved list.';
-  }
-}
-
 function renderBrowser() {
   hideSalesTip();
   const basis = $('browser-basis').value, query = $('browser-search').value;
   const listMode = $('browser-list-mode').checked;
   $('browser-search').hidden = $('browser-search-label').hidden = listMode;
   $('browser-list-panel').hidden = $('browser-list-label').hidden = !listMode;
-  const names = listMode ? new Set(listInput.value.toLowerCase().split(/[\r\n]+/).map(name => name.trim()).filter(Boolean)) : null;
+  const names = listMode ? new Set($('browser-list').value.toLowerCase().split(/[\r\n]+/).map(name => name.trim()).filter(Boolean)) : null;
   const matchesSearch = listMode
     ? row => !names.size || names.has(row.name.toLowerCase())
     : row => matchesItemQuery(row, query);
@@ -899,15 +871,7 @@ function resetBrowserPage() {
   pages.browser = 1;
   renderBrowser();
 }
-updateListActions();
-$('browser-list-save').addEventListener('click', () => saveBrowserList(listInput.value));
-$('browser-list-forget').addEventListener('click', () => saveBrowserList(''));
-$('browser-list-restore').addEventListener('click', () => {
-  listInput.value = savedList;
-  updateListActions();
-  resetBrowserPage();
-});
-listInput.addEventListener('input', () => { updateListActions(); resetBrowserPage(); });
+setupBrowserLists(resetBrowserPage);
 for (const id of ['browser-search', 'browser-list-mode', 'browser-basis', 'browser-listed']) $(id).addEventListener('input', resetBrowserPage);
 for (const view of ['market', 'resale', 'browser']) for (const [direction, step] of [['prev', -1], ['next', 1]]) {
   $(`${view}-${direction}`).addEventListener('click', () => { pages[view] += step; renderView(view); });

@@ -199,17 +199,28 @@
           <div class="browser-search-heading">
             <label id="browser-search-label" for="browser-search">Find an item</label>
             <label id="browser-list-label" for="browser-list" hidden>One exact name per line</label>
-            <label class="checkbox"><input id="browser-list-mode" type="checkbox" aria-controls="browser-search browser-list"> Search by list</label>
+            <label class="checkbox"><input id="browser-list-mode" type="checkbox" aria-controls="browser-search browser-list-panel"> Search by list</label>
           </div>
           <input id="browser-search" type="search" placeholder="Search name, item ID or category…">
           <div id="browser-list-panel" hidden>
-            <textarea id="browser-list" rows="3" spellcheck="false" placeholder="Copper Ore&#10;Peacebloom"></textarea>
-            <div class="browser-list-actions">
-              <span id="browser-list-status" class="fine" role="status"></span>
-              <button id="browser-list-save" type="button">Save list locally</button>
-              <button id="browser-list-restore" type="button" hidden>Restore saved list</button>
-              <button id="browser-list-forget" type="button" hidden>Forget saved list</button>
+            <div id="browser-list-picker" class="browser-list-actions" hidden>
+              <select id="browser-list-select" aria-label="Saved lists"></select>
+              <button id="browser-list-new" type="button">New list</button>
             </div>
+            <textarea id="browser-list" rows="3" spellcheck="false" placeholder="Copper Ore&#10;Peacebloom"></textarea>
+            <form id="browser-list-form" class="browser-list-actions">
+              <input id="browser-list-name" aria-label="List name" placeholder="List name" autocomplete="off" required>
+              <button id="browser-list-save" type="submit">Save list locally</button>
+              <button id="browser-list-cancel" type="button" hidden>Cancel</button>
+            </form>
+            <div id="browser-list-actions" class="browser-list-actions" hidden>
+              <button id="browser-list-update" type="button">Update list</button>
+              <button id="browser-list-restore" type="button">Restore</button>
+              <button id="browser-list-copy" type="button">Save as…</button>
+              <button id="browser-list-rename" type="button">Rename</button>
+              <button id="browser-list-forget" type="button">Delete list</button>
+            </div>
+            <div id="browser-list-status" class="fine" role="status"></div>
           </div>
         </div>
         <details class="category-picker"><summary id="browser-category-summary">Categories · All</summary><fieldset><legend>Include categories</legend><div id="browser-category"></div></fieldset></details>
